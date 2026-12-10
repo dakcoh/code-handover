@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 252" width="880" height="252" role="img" aria-labelledby="t">
+  <title id="t">코드가 바뀌면 인수인계 문서에서 다시 확인할 설명을 알려 준다</title>
+  <g fill="#ffffff" stroke="#d1d9e0">
+    <rect x=".5" y=".5" width="419" height="251" rx="10"/>
+    <rect x="500.5" y=".5" width="379" height="251" rx="10"/>
+  </g>
+  <path d="M1 46V11A10 10 0 0 1 11 1h398a10 10 0 0 1 10 10v35ZM501 46V11a10 10 0 0 1 10-10h358a10 10 0 0 1 10 10v35Z" fill="#f6f8fa"/>
+  <path d="M1 46.5h418M501 46.5h378" stroke="#d1d9e0"/>
+  <rect x="1" y="102" width="418" height="38" fill="#ffebe9"/>
+  <rect x="1" y="140" width="418" height="38" fill="#dafbe1"/>
+  <g font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="17">
+    <text x="22" y="30" fill="#1f2328" font-weight="600">코드 변경</text>
+    <text x="522" y="30" fill="#1f2328" font-weight="600">인수인계 문서</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="15" text-anchor="end" fill="#59636e">
+    <text x="400" y="30">OrderService.java</text>
+    <text x="860" y="30">cancel.md</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="16.5">
+    <g fill="#59636e"><text x="22" y="85">36</text><text x="22" y="127">37</text><text x="22" y="165">37</text><text x="22" y="207">38</text></g>
+    <g fill="#a40e26"><text x="56" y="127">-</text><text x="80" y="127">if (order.isShipped()) {</text></g>
+    <g fill="#116329"><text x="56" y="165">+</text><text x="80" y="165">if (order.isPacked()) {</text></g>
+    <g fill="#1f2328"><text x="80" y="85">Order order = find(id);</text><text x="98" y="207">throw new CancelDenied();</text></g>
+  </g>
+  <path d="M419 159h36q10 0 10-10v-26q0-10 10-10h17" fill="none" stroke="#bf8700" stroke-width="2"/>
+  <path d="m486 106 7 7-7 7" fill="none" stroke="#bf8700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="419" cy="159" r="4.5" fill="#bf8700"/>
+  <rect x="501" y="90" width="4" height="62" fill="#bf8700"/>
+  <g fill="#fff8c5"><rect x="519" y="91" width="190" height="29" rx="3"/><rect x="519" y="122" width="178" height="29" rx="3"/></g>
+  <g font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="18.5" fill="#1f2328">
+    <text x="523" y="78" font-size="16" fill="#59636e" font-weight="600">주문을 취소할 수 없는 경우</text>
+    <text x="523" y="112">배송이 시작된 주문은</text>
+    <text x="523" y="143">취소할 수 없습니다.</text>
+  </g>
+  <text x="523" y="178" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="14.5" fill="#59636e">OrderService.java:37</text>
+  <rect x="522.5" y="198.5" width="206" height="34" rx="17" fill="none" stroke="#bf8700"/>
+  <circle cx="541" cy="215.5" r="4.5" fill="#bf8700"/>
+  <text x="555" y="221" font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="15.5" font-weight="600" fill="#7d4e00">다시 확인이 필요합니다</text>
+</svg>

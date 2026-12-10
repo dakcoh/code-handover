@@ -34,7 +34,9 @@ python -m unittest discover -s tests
 | `test_delivery_validation.py` | 게시 폴더 검증(`validate`): 깨진 링크, 잘못된 제목·이미지, 닫히지 않은 코드 블록, Mermaid 라벨, 첫 장 링크 누락, 폴더 밖 링크 |
 | `test_evidence_validation.py` | 잘못된 근거 입력(줄 번호, 발췌 불일치, 경로 형식, 읽을 수 없는 파일)이 저장 단계에서 이유와 함께 거부되는지 |
 | `test_risks.py` | `probe.py risks`: 삼키는 예외, 읽지 않는 설정, 삭제 처리기, 캐시 유지 시간, 폐기 표시 후보 |
-| `test_citations.py` | 줄여 쓴 경로나 파일 끝을 넘는 줄을 인용하면 저장이 멈추는지, 다른 저장소 경로는 막지 않는지 |
+| `test_citations.py` | 본문의 인용이 파일명으로 짧아지고 전체 경로가 노트 끝에 모이는지, 여러 파일에 맞는 이름과 파일 끝을 넘는 줄이 거부되는지 |
+| `test_draft.py` | Markdown 초안 폴더의 저장·갱신, 제목 누락 안내, 읽기 어려운 줄 보고 |
+| `test_reading_gaps.py` | `handover.py gaps`: 문서가 인용한 코드가 쓰지만 읽지 않은 계산 파일, 언급하지 않은 운영 항목 |
 | `test_web_trace_markup.py` | `web-trace`의 XML·템플릿 해석: MyBatis 매퍼, `web.xml`, ORM 설정, 주석 처리된 마크업, XML 엔티티 거부 |
 | `test_strict_check.py` | `check --strict`가 아무것도 검사하지 못한 경우(문서 폴더·소스 루트 오지정), 손상되거나 형식이 틀린 근거 기록, 손으로 고친 노트의 계속 검사, 위치만 옮겨진 줄의 알림, `.code-handover/` 탐색 제외 |
 | `test_security.py` | 도구가 네트워크·프로세스 모듈, `eval`·`exec`을 쓰지 않는지, 훅이 `node:fs`·`node:path`만 쓰는지 |
@@ -56,7 +58,8 @@ python -m unittest discover -s tests
 | `java_evidence.py`, `source_lex.py`, `unused_java.py` | Java·웹 소스의 근거 줄, 주석 구분, 미사용 후보 |
 | `jsonout.py` | 들여쓰기 없이 레코드를 한 줄씩 내는 JSON 출력 |
 | `note_state.py`, `markdown_links.py`, `document_render.py` | 노트 상태 추적, 링크 검사와 전달 검사, 고정 템플릿 렌더링 |
-| `evidence_changes.py`, `feature_coverage.py`, `citations.py` | 근거 변경 감지, 등록된 기능과 문서 설명의 대조, 인용 경로 확인 |
+| `evidence_changes.py`, `feature_coverage.py`, `citations.py` | 근거 변경 감지, 등록된 기능과 문서 설명의 대조, 인용 표기 정리와 확인 |
+| `reading_gaps.py` | 인용한 코드에서 이어지는 파일 중 작성자가 열지 않은 계산 코드와 운영 항목 찾기(`handover.py gaps`) |
 | `decorator_routes.py` | 데코레이터·라우터 호출로 쓴 라우트 등록(Python, NestJS, Go) |
 
 `python tests/coverage_report.py [--min 90] [--missing probe.py]`는 표준 라이브러리만으로 스크립트의 줄 커버리지를 재고 실행되지 않은 줄을 함수별로 보여 줍니다(Python 3.12 이상, 하위 프로세스 포함). CI가 Python 3.13에서 최소 90%를 요구합니다.

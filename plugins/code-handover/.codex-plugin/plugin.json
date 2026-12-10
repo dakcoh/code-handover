@@ -1,6 +1,6 @@
 {
   "name": "code-handover",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Map service responsibilities, trace Java web workflows, and review code-backed handover notes.",
   "author": {
     "name": "dakcoh"

@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dakcoh/code-handover@main
+      - uses: dakcoh/code-handover@v0.3.1
         with:
           docs: docs/shop_code-handover/shop_20261210090000
           root: .

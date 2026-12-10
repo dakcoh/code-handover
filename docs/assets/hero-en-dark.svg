@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 252" width="880" height="252" role="img" aria-labelledby="t">
+  <title id="t">When code changes, the handover shows which statement to recheck</title>
+  <g fill="#0d1117" stroke="#3d444d">
+    <rect x=".5" y=".5" width="419" height="251" rx="10"/>
+    <rect x="500.5" y=".5" width="379" height="251" rx="10"/>
+  </g>
+  <path d="M1 46V11A10 10 0 0 1 11 1h398a10 10 0 0 1 10 10v35ZM501 46V11a10 10 0 0 1 10-10h358a10 10 0 0 1 10 10v35Z" fill="#151b23"/>
+  <path d="M1 46.5h418M501 46.5h378" stroke="#3d444d"/>
+  <rect x="1" y="102" width="418" height="38" fill="#3a1a1e"/>
+  <rect x="1" y="140" width="418" height="38" fill="#12301d"/>
+  <g font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="17">
+    <text x="22" y="30" fill="#f0f6fc" font-weight="600">Code change</text>
+    <text x="522" y="30" fill="#f0f6fc" font-weight="600">Handover</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="15" text-anchor="end" fill="#9198a1">
+    <text x="400" y="30">OrderService.java</text>
+    <text x="860" y="30">cancel.md</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="16.5">
+    <g fill="#9198a1"><text x="22" y="85">36</text><text x="22" y="127">37</text><text x="22" y="165">37</text><text x="22" y="207">38</text></g>
+    <g fill="#ffa198"><text x="56" y="127">-</text><text x="80" y="127">if (order.isShipped()) {</text></g>
+    <g fill="#7ee787"><text x="56" y="165">+</text><text x="80" y="165">if (order.isPacked()) {</text></g>
+    <g fill="#f0f6fc"><text x="80" y="85">Order order = find(id);</text><text x="98" y="207">throw new CancelDenied();</text></g>
+  </g>
+  <path d="M419 159h36q10 0 10-10v-26q0-10 10-10h17" fill="none" stroke="#d29922" stroke-width="2"/>
+  <path d="m486 106 7 7-7 7" fill="none" stroke="#d29922" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="419" cy="159" r="4.5" fill="#d29922"/>
+  <rect x="501" y="90" width="4" height="62" fill="#d29922"/>
+  <g fill="#3a2e0b"><rect x="519" y="91" width="222" height="29" rx="3"/><rect x="519" y="122" width="180" height="29" rx="3"/></g>
+  <g font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="18.5" fill="#f0f6fc">
+    <text x="523" y="78" font-size="16" fill="#9198a1" font-weight="600">When an order can't be cancelled</text>
+    <text x="523" y="112">An order that has shipped</text>
+    <text x="523" y="143">cannot be cancelled.</text>
+  </g>
+  <text x="523" y="178" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace" font-size="14.5" fill="#9198a1">OrderService.java:37</text>
+  <rect x="522.5" y="198.5" width="176" height="34" rx="17" fill="none" stroke="#d29922"/>
+  <circle cx="541" cy="215.5" r="4.5" fill="#d29922"/>
+  <text x="555" y="221" font-family="-apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" font-size="15.5" font-weight="600" fill="#e3b341">Needs another look</text>
+</svg>
