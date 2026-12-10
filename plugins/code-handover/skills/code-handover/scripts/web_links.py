@@ -166,6 +166,12 @@ def facts(path, lines, *, include_constants=False):
                     yield line, role, route_key(match[verb] or "GET", match[url])
 
 
+FAMILY = {"request": "http", "handler": "http", "nuxt_request": "http", "nuxt_config_hint": "http",
+          "typed_call": "java_call", "java_method": "java_call", "implementation_candidate": "java_call",
+          "constant_use": "java_constant", "constant_declaration": "java_constant",
+          "interface_method": "mybatis", "statement": "mybatis"}
+
+
 def collect_links(root, args, result, source_files, read_text):
     coverage = result["coverage"]
     groups = defaultdict(lambda: defaultdict(list))
@@ -175,6 +181,7 @@ def collect_links(root, args, result, source_files, read_text):
     scripts = {}
     requests = defaultdict(list)
     count = 0
+    families = getattr(args, "family", None)
     supported = PAGE_SUFFIXES | CLIENT_SUFFIXES | {".java", ".xml"}
     paths = (path for path in source_files(root, args) if path.suffix.lower() in supported)
     for i, path in enumerate(paths):
@@ -188,7 +195,7 @@ def collect_links(root, args, result, source_files, read_text):
             scripts[path] = Script(path, lines)
         try:
             for number, role, key in facts(path, lines, include_constants=getattr(args, "java_constants", False)):
-                if key is None:
+                if key is None or (families and FAMILY[role] not in families):
                     continue
                 if count >= args.limit:
                     coverage["stopped_at"] = "evidence limit"
@@ -206,20 +213,15 @@ def collect_links(root, args, result, source_files, read_text):
                         unresolved.append((path, location))
                         continue
                     role, key = "request", route_key(location["method"], location["resolved_path"])
-                if role in {"request", "handler"}:
-                    family = "http"
-                elif role in {"typed_call", "java_method", "implementation_candidate"}:
-                    family = "java_call"
-                elif role in {"constant_use", "constant_declaration"}:
-                    family = "java_constant"
-                else:
-                    family = "mybatis"
-                groups[(family, key)][role].append(location)
+                groups[(FAMILY[role], key)][role].append(location)
         except (ValueError, ExpatError, AssertionError) as error:
             coverage["skipped"][path.as_posix()] = str(error)
         if "stopped_at" in coverage:
             break
 
+    if "stopped_at" in coverage:
+        result["incomplete"] = (f"Stopped at the {coverage['stopped_at']}. An unpaired row does not mean the other end "
+                                "is missing. Raise the limit, narrow the paths, or select a --family.")
     result["unresolved_requests"] = []
     for path, request in unresolved:
         if request["reason"] == "unresolved_base_url":

@@ -16,14 +16,14 @@ class DumpTests(unittest.TestCase):
         self.assertGreaterEqual(text.count("\n"), 8)
         self.assertNotIn("  ", text.replace("x" * 40, "").replace("y" * 120, ""))
 
-    def test_more_than_a_hundred_files_are_reported_by_directory(self):
+    def test_a_long_list_of_files_is_reported_by_directory(self):
         files = [f"app/pages/p{index}.vue" for index in range(120)] + ["README.md"]
         result = {"coverage": {"files_read": files, "bytes_read": 5, "skipped": {}}, "other": 1}
         report = json.loads(dump_json(result))["coverage"]
         self.assertNotIn("files_read", report)
         self.assertEqual((report["files_read_total"], report["bytes_read"]), (121, 5))
         self.assertEqual(report["files_read_by_directory"], {".": 1, "app/pages": 120})
-        small = {"coverage": {"files_read": files[:3], "skipped": {}}}
+        small = {"coverage": {"files_read": files[:20], "skipped": {}}}
         self.assertEqual(json.loads(dump_json(small)), small)
 
 

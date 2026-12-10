@@ -7,7 +7,7 @@ and objects put each item on its own line, so the result is still valid JSON tha
 import json
 
 INLINE_LIMIT = 100
-LISTED_FILE_LIMIT = 100
+LISTED_FILE_LIMIT = 20
 
 
 def compact(value):
@@ -25,7 +25,7 @@ def render(value):
 
 
 def summarize_files_read(result):
-    """Past a hundred files, report counts per directory instead of repeating every path."""
+    """Past a short list of files, report counts per directory instead of repeating every path."""
     coverage = result.get("coverage") if isinstance(result, dict) else None
     files = coverage.get("files_read") if isinstance(coverage, dict) else None
     if not isinstance(files, list) or len(files) <= LISTED_FILE_LIMIT:

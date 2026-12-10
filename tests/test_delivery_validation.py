@@ -3,7 +3,7 @@
 import unittest
 
 from support import WorkspaceTestCase
-from handover import validate_delivery
+from handover import save, validate_delivery
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
@@ -44,6 +44,30 @@ class ValidateDeliveryTests(WorkspaceTestCase):
         self.assertEqual(found["assets/a.png"], "Invalid PNG signature")
         self.assertEqual(found["assets/b.svg"], "Expected an SVG root element")
         self.assertIn("assets/c.svg", found)
+
+    def test_a_code_block_that_never_closes_is_reported_and_not_saved(self):
+        body = "# 첫 장\n\n```sh\nrun\n\n나머지 설명\n"
+        self.assertEqual(self.issues(**{"index.md": body}),
+                         {"index.md": "Code block is never closed in index.md:3"})
+        with self.assertRaisesRegex(ValueError, "never closed"):
+            save(self.root / "out", self.root, {"documents": {"index.md": {"body": body}}})
+        for closed in ("```\na\n```", "~~~\n```\n~~~", "````\n```\n````", "```a```", "``` js\nx\n  ```  "):
+            with self.subTest(closed):
+                self.assertEqual(self.issues(**{"index.md": closed}), {})
+
+    def test_mermaid_labels_with_bare_parentheses_are_reported(self):
+        def chart(line, kind="flowchart LR", language="mermaid"):
+            return self.issues(**{"index.md": f"```{language}\n{kind}\n  {line}\n```\n"})
+
+        for broken in ("A[API (Spring)] --> B", "A{allowed (yes)?}", "A -->|call (POST)| B", "A[[job (daily)]]"):
+            with self.subTest(broken):
+                self.assertIn("index.md:3", chart(broken)["index.md"])
+        for drawn in ('A["API (Spring)"] --> B', "A[(database)]", "A([start]) --> B(next)", "A --> B %% note [x (y)]",
+                      "A -->|x| B(y) -->|z| C", 'A -->|"call (POST)"| B'):
+            with self.subTest(drawn):
+                self.assertEqual(chart(drawn), {})
+        self.assertEqual(chart("A->>B: [x (y)]", "sequenceDiagram"), {})
+        self.assertEqual(chart("list[f(x)]", "flowchart", "text"), {})
 
     def test_a_missing_index_is_reported_instead_of_crashing(self):
         found = validate_delivery(self.root)["delivery_issues"]

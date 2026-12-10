@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from support import collect_web_links
+from support import PROBE, collect_web_links, run_cli
 
 from deployment_routes import compose_services, deployment_context, gateway_blocks, proxy_candidates
 from java_evidence import hints
@@ -282,6 +282,20 @@ class RouteTraceTests(unittest.TestCase):
         self.assertEqual([row["key"] for row in paired["candidates"]], ["GET /api/items"])
         self.assertEqual(paired["coverage"]["candidates_filtered_out"], len(everything["candidates"]) - 1)
 
+    def test_a_search_that_stopped_early_says_unpaired_is_not_missing(self):
+        files = {"A.java": "package a;\nclass A {\n  private B b;\n  void x() { b.one(); b.two(); }\n}",
+                 "b.js": "app.get('/api/items', read)", "c.js": "axios.get('/api/items')"}
+        self.assertNotIn("incomplete", collect_web_links(files))
+        cut = collect_web_links(files, limit=3)
+        self.assertIn("evidence limit", cut["incomplete"])
+        self.assertFalse([row for row in cut["candidates"] if row["family"] == "http"])
+        only = collect_web_links(files, limit=3, family=["http"])
+        self.assertNotIn("incomplete", only)
+        self.assertEqual([(row["key"], row["status"]) for row in only["candidates"]],
+                         [("GET /api/items", "one_candidate")])
+        code, report, _ = run_cli(PROBE, "--root", ".", "web-links", "a.js", "--trace-routes", "--family", "mybatis")
+        self.assertEqual((code, report["error"]), (1, "--trace-routes needs --family http."))
+
     def test_trace_without_handler_says_when_the_search_was_cut_short(self):
         files = {"web/List.vue": PAGE, "web/nuxt.config.ts": NUXT_CONFIG,
                  "a.js": "app.get('/api/items', read)"}
@@ -311,7 +325,79 @@ class RouteTraceTests(unittest.TestCase):
         only, = caller()
         self.assertEqual(only["boundary"], "injected_client_provider")
         files["app/caller.js"] = files["app/caller.js"].replace("./service", "./missing")
-        self.assertEqual(caller(), [])
+        only, = caller()
+        self.assertEqual((only["boundary"], only["status"], only["handlers"]), ("service_call", "unresolved", []))
+        self.assertEqual(only["request"]["service_call"], "Items.list")
+
+    def service_traces(self, service, caller, name="app/services/items.ts"):
+        files = {"app/nuxt.config.ts": NUXT_CONFIG, "app/plugins/api.ts": API_PLUGIN, name: service,
+                 "app/caller.ts": caller, "api.js": "app.get('/api/items', read); app.get('/api/other', read)"}
+        traces = [t for t in analyze_routes(files)["route_traces"] if t["request"]["path"] == "app/caller.ts"]
+        return sorted({(t["candidate_path"] or t["boundary"]) for t in traces if t["side"] != "ssr"})
+
+    def test_services_are_traced_in_the_shapes_projects_write_them(self):
+        use = "const { $api } = useNuxtApp()\nItems.list($api)\n"
+        named = "import { Items } from './services/items'\n" + use
+        default = "import Items from './services/items'\n" + use
+        method = "list(client) { return client.get('items') }"
+        shapes = {
+            "one of several imports": ("export const Items = {" + method + "}",
+                                       "import { Other, Items } from './services/items'\n" + use),
+            "a renamed import": ("export const things = {" + method + "}",
+                                 "import { things as Items } from './services/items'\n" + use),
+            "an instance of a class": ("class Service {\n  other(x) { if (x) { return 1 } }\n  " + method
+                                       + "\n}\nexport const Items = new Service()", named),
+            "a default-exported instance": ("class Service { " + method + " }\nexport default new Service()", default),
+            "a default-exported name": ("const svc = {" + method + "}\nexport default svc\n", default),
+            "a default-exported object": ("export default {" + method + "}", default),
+            "static methods": ("export class Items { static async " + method + " }", named),
+            "an export list": ("const svc = {" + method + "}\nexport { svc as Items }", named),
+            "an arrow member": ("export const Items = { list: async (client) => client.get('items') }", named),
+            "a shorthand member": ("function list(client) { return client.get('items') }\n"
+                                   "export const Items = { list }", named),
+            "typed code": ("export class Service {\n  async list(client: Client, page?: number): Promise<Item[]> {\n"
+                           "    return client.get<Page<Item>>('items')\n  }\n}\n"
+                           "export const Items: Service = new Service()", named),
+        }
+        for shape, (service, caller) in shapes.items():
+            with self.subTest(shape):
+                self.assertEqual(self.service_traces(service, caller), ["/api/items"])
+        self.assertEqual(self.service_traces(shapes["static methods"][0], named, "app/services/items/index.ts"),
+                         ["/api/items"])
+
+    def test_a_template_variable_that_fills_a_path_segment_matches_a_path_parameter(self):
+        files = {"app/nuxt.config.ts": NUXT_CONFIG, "app/plugins/api.ts": API_PLUGIN,
+                 "app/a.ts": "const { $api } = useNuxtApp()\n$api.get(`items/${item.id}/notes?page=${page ? 1 : 2}`)",
+                 "api.js": "app.get('/api/items/:id/notes', read); app.get('/api/items/:id', other)"}
+        browser, = [t for t in analyze_routes(files)["route_traces"]
+                    if t["request"]["path"] == "app/a.ts" and t["side"] == "browser"]
+        self.assertEqual((browser["candidate_path"], browser["status"], len(browser["handlers"])),
+                         ("/api/items/{}/notes", "conditional", 1))
+
+    def test_plain_functions_that_receive_the_client_are_traced(self):
+        caller = "import { load } from './services/items'\nconst { $api } = useNuxtApp()\nload($api)\n"
+        for service in ("export async function load(client) { return client.get('items') }",
+                        "export const load = (client) => client.get('items')\n\nfetchOther(client.get('other'))",
+                        "export const load = client => client.get('items')"):
+            with self.subTest(service):
+                self.assertEqual(self.service_traces(service, caller), ["/api/items"])
+
+    def test_a_call_that_cannot_be_traced_is_listed_instead_of_dropped(self):
+        use = "const { $api } = useNuxtApp()\n"
+        caller = "import { Items } from './services/items'\n" + use + "Items.list($api)\n"
+        for service in ("export const Items = {...rest, list(client) { return client.get('items') }}",
+                        "export const Items = makeService()",
+                        "class A { list(c) { return c.get('items') }\n list(c) { return c.get('other') } }\n"
+                        "export const Items = new A()",
+                        "export const Items = { list({ client }) { return client.get('items') } }",
+                        "export const Items = { list(client) { return client.get(`items/${id}${query}`) } }",
+                        "export const Items = { list(client) { return client.get(`${base}/items`) } }",
+                        "export const Items = { list(client) { client = other; return client.get('items') } }",
+                        "const Items = { list(client) { return client.get('items') } }"):
+            with self.subTest(service):
+                self.assertEqual(self.service_traces(service, caller), ["service_call"])
+        self.assertEqual(self.service_traces("", use + "store.load($api)\n$api.get(path)\n"), ["service_call"])
+        self.assertEqual(self.service_traces("", use + "if ($api) console.log($api)\n"), [])
 
     def test_absolute_base_preserves_host_and_joins_the_complete_request_path(self):
         screen = PAGE.replace("'items'", "'/api/items'")

@@ -32,7 +32,7 @@ GitHub Actions:
     docs: docs/shop_code-handover/shop_20261210090000
 ```
 
-Locally: `python scripts/handover.py --output <docs folder> check --root <source> --strict`. `--strict` also fails when nothing was checked (a wrong docs folder or root) or an evidence record is unreadable; hand-edited notes keep their recorded claims checked. Add `--discover <source paths>` to also list registered routes no note mentions (candidates only). A changed cited line is reported as `changed`, a shifted one as `moved`, a repeated one as `ambiguous`.
+Locally: `python scripts/handover.py --output <docs folder> check --root <source> --strict`. `--strict` also fails when nothing was checked (a wrong docs folder or root) or an evidence record is unreadable; hand-edited notes keep their recorded claims checked. Add `--discover <source paths>` to also list registered routes no note mentions (candidates only). Cited lines that only moved are listed and do not fail.
 
 Full example: [examples/handover-drift.yml](examples/handover-drift.yml).
 

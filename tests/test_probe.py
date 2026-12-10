@@ -123,6 +123,20 @@ class CitationTests(unittest.TestCase):
                                  "--at", "missing", "1", "absent", "--at", "unreadable", "1", "data"),
                              (1, ["not_found", "moved", "ambiguous", "missing_file", "unreadable"]))
 
+    def test_ignoring_comments_still_checks_files_without_a_comment_filter_and_says_so(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "app.yml").write_text("# port: 80\nport: 81\n")
+            (root / "App.java").write_text("// port 80\nint port = 81;\n")
+            code, report, _ = run_cli(PROBE, "--root", str(root), "verify", "--strict", "--ignore-comments",
+                                      "--at", "app.yml", "2", "port: 81", "--at", "App.java", "2", "int port = 81;")
+            self.assertEqual(code, 0)
+            self.assertEqual([(a["status"], a.get("comments")) for a in report["anchors"]],
+                             [("matched", "not filtered"), ("matched", None)])
+            code, report, _ = run_cli(PROBE, "--root", str(root), "verify", "--strict", "--ignore-comments",
+                                      "--at", "App.java", "1", "// port 80", "--at", "app.yml", "9", "port: 82")
+            self.assertEqual((code, [a["status"] for a in report["anchors"]]), (1, ["not_found", "not_found"]))
+
     def test_environment_files_are_refused_with_the_reason(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

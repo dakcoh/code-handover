@@ -206,7 +206,7 @@ def save_locked(output, source, docs, replace):
 
 def check(output, source, notes, discover=None):
     sources = SourceBlocks(source)
-    result = {"review": [], "note_issues": {}, "unchanged_claims": 0, "coverage": sources.coverage}
+    result = {"review": [], "moved": [], "note_issues": {}, "unchanged_claims": 0, "coverage": sources.coverage}
     selected = list(dict.fromkeys(notes or ["index.md"]))
     for name in selected:
         path = note_path(output, name)
@@ -247,12 +247,16 @@ def check(output, source, notes, discover=None):
 BLOCKING_ISSUES = {"missing", "different_source_root", "invalid_record"}
 
 
+def checked_any(result):
+    return bool(result["review"] or result["moved"] or result["unchanged_claims"])
+
+
 def strict_failures(result):
     """Why `check --strict` fails: stale claims, or a check that could not look at what it was pointed at."""
     reasons = [f"{name}: {issue}" for name, issue in result["note_issues"].items() if issue in BLOCKING_ISSUES]
     if result["review"]:
         reasons.append(f"{len(result['review'])} claim(s) need another read")
-    elif not result["unchanged_claims"]:
+    elif not checked_any(result):
         reasons.append("no tracked claims were checked; check --output and --root")
     return reasons
 
@@ -282,13 +286,22 @@ def annotations(result, output, root, strict=False):
             detail = result.get("record_errors", {}).get(name, "")
             message = workflow_data(f"Handover note {name} was not checked: {issue}" + (f" ({detail})" if detail else ""))
             print(f"::warning file={workflow_property(repository_path(output / name).as_posix())}::{message}")
-    if strict and not result["review"] and not result["unchanged_claims"]:
+    if strict and not checked_any(result):
         print("::error::" + workflow_data("No tracked handover claims were checked; check the docs and root inputs."))
     for item in result["review"]:
         evidence = "; ".join(f"{e['path']}:{e['line']} {e['status']}" for e in item["evidence"])
         path = repository_path(output / item["note"])
         message = workflow_data(f"Stale handover claim '{item['claim']}': {evidence}")
         print(f"::warning file={workflow_property(path.as_posix())}::{message}")
+    moved = {}
+    for item in result["moved"]:
+        moved.setdefault(item["note"], []).extend(item["evidence"])
+    for note, evidence in moved.items():
+        lines = sorted({(e["path"], e["line"], e["current_line"]) for e in evidence})
+        shown = "; ".join(f"{path}:{old} is now line {new}" for path, old, new in lines[:5])
+        more = f"; and {len(lines) - 5} more" if len(lines) > 5 else ""
+        message = workflow_data(f"Cited lines moved but did not change: {shown}{more}")
+        print(f"::notice file={workflow_property(repository_path(output / note).as_posix())}::{message}")
     for item in result.get("undocumented_routes", {}).get("listed", []):
         message = workflow_data(f"Registered {item['entry']} is not mentioned in the checked handover notes")
         path = repository_path(root / item["path"]).as_posix()
@@ -379,7 +392,8 @@ def main():
                            help="Also list registered routes and forms under these source paths that no checked "
                                 "note mentions (candidates, never a failure)")
     check_cmd.add_argument("--strict", action="store_true",
-                           help="Exit 1 when a tracked claim needs another read (for CI)")
+                           help="Exit 1 when a tracked claim needs another read (for CI). "
+                                "Lines that only moved do not fail")
     check_cmd.add_argument("--format", choices=["json", "github"], default="json",
                            help="github also prints workflow annotations before the JSON")
     check_cmd.add_argument("notes", nargs="*", help="Defaults to the index and its linked notes")

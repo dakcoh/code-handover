@@ -99,10 +99,38 @@ def heading_ids(body):
     return ids
 
 
+FENCE = re.compile(r"^ {0,3}(\x60{3,}(?=[^\x60\n]*$)|~{3,})[ \t]*(\w*)")
+MERMAID_PAIRS = (re.compile(r"\[(?![(/\\])([^\[\]]*)\]"), re.compile(r"\{([^{}]*)\}"), re.compile(r"\|([^|]*)\|"))
+
+
+def block_errors(body, name):
+    """Code blocks that never close, and flowchart labels that stop Mermaid from drawing anything."""
+    errors = []
+    fence, opened, language, flowchart = None, 0, "", False
+    for number, line in enumerate(body.split("\n"), 1):
+        if fence is None:
+            match = FENCE.match(line)
+            if match:
+                fence, language, opened, flowchart = match[1], match[2].lower(), number, False
+            continue
+        closing = line.strip()
+        if len(closing) >= len(fence) and set(closing) == {fence[0]}:
+            fence = None
+        elif language == "mermaid":
+            flowchart = flowchart or re.match(r"\s*(?:flowchart|graph)\b", line) is not None
+            plain = re.sub(r'"[^"]*"', "", line.partition("%%")[0])
+            if flowchart and any("(" in label[1] or ")" in label[1]
+                                 for pair in MERMAID_PAIRS for label in pair.finditer(plain)):
+                errors.append(f'Quote the Mermaid label with parentheses in {name}:{number}, as in A["text (detail)"]')
+    if fence is not None:
+        errors.append(f"Code block is never closed in {name}:{opened}")
+    return errors
+
+
 def verified_links(body, note, output, planned, headings, issues=None):
     fragments = []
+    errors = block_errors(body, note.name)
     targets = file_links(body, note, output, output, portable=True, fragments=fragments)
-    errors = []
     for target in sorted(targets):
         if target not in planned and not target.is_file():
             errors.append(f"Broken file link in {note.name}: {target.relative_to(output)}")

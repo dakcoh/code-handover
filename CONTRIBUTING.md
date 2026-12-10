@@ -31,10 +31,10 @@ python -m unittest discover -s tests
 | `test_decorator_routes.py` | Flask·FastAPI·Django·NestJS·Go 라우트 등록 목록 |
 | `test_probe_commands.py` | `probe.py`의 `search`·`read`·`web-trace`·`unused-java` 정상 경로와 한계 동작 |
 | `test_encodings.py` | CP949 소스 디코딩과 보고, 서유럽 인코딩 미추측, CP949 파일의 근거 저장·변경 감지 |
-| `test_delivery_validation.py` | 게시 폴더 검증(`validate`): 깨진 링크, 잘못된 제목·이미지, 첫 장 링크 누락, 폴더 밖 링크 |
+| `test_delivery_validation.py` | 게시 폴더 검증(`validate`): 깨진 링크, 잘못된 제목·이미지, 닫히지 않은 코드 블록, Mermaid 라벨, 첫 장 링크 누락, 폴더 밖 링크 |
 | `test_evidence_validation.py` | 잘못된 근거 입력(줄 번호, 발췌 불일치, 경로 형식, 읽을 수 없는 파일)이 저장 단계에서 이유와 함께 거부되는지 |
 | `test_web_trace_markup.py` | `web-trace`의 XML·템플릿 해석: MyBatis 매퍼, `web.xml`, ORM 설정, 주석 처리된 마크업, XML 엔티티 거부 |
-| `test_strict_check.py` | `check --strict`가 아무것도 검사하지 못한 경우(문서 폴더·소스 루트 오지정), 손상되거나 형식이 틀린 근거 기록, 손으로 고친 노트의 계속 검사, `.code-handover/` 탐색 제외 |
+| `test_strict_check.py` | `check --strict`가 아무것도 검사하지 못한 경우(문서 폴더·소스 루트 오지정), 손상되거나 형식이 틀린 근거 기록, 손으로 고친 노트의 계속 검사, 위치만 옮겨진 줄의 알림, `.code-handover/` 탐색 제외 |
 | `test_security.py` | 도구가 네트워크·프로세스 모듈, `eval`·`exec`을 쓰지 않는지, 훅이 `node:fs`·`node:path`만 쓰는지 |
 | `test_jsonout.py` | 한 줄당 레코드 출력과 많은 파일 목록의 디렉터리별 요약 |
 | `test_hook.py` | 세션 시작 훅 안내와 작업 폴더 처리 |
@@ -49,7 +49,7 @@ python -m unittest discover -s tests
 | 모듈 | 역할 |
 |---|---|
 | `source_scope.py`, `path_roles.py` | 분석할 파일 선택과 제외, 경로 역할 분류 |
-| `web_links.py`, `nuxt_requests.py`, `route_traces.py`, `deployment_routes.py`, `spring_routes.py` | HTTP 요청과 처리기 연결, Nuxt 추적, Compose·Nginx 전달 경로 |
+| `web_links.py`, `nuxt_requests.py`, `nuxt_services.py`, `route_traces.py`, `deployment_routes.py`, `spring_routes.py` | HTTP 요청과 처리기 연결, Nuxt 추적, Compose·Nginx 전달 경로 |
 | `java_evidence.py`, `source_lex.py`, `unused_java.py` | Java·웹 소스의 근거 줄, 주석 구분, 미사용 후보 |
 | `jsonout.py` | 들여쓰기 없이 레코드를 한 줄씩 내는 JSON 출력 |
 | `note_state.py`, `markdown_links.py`, `document_render.py` | 노트 상태 추적, 링크 검사와 전달 검사, 고정 템플릿 렌더링 |

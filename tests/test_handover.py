@@ -320,7 +320,9 @@ class ClaimChangeTests(WorkspaceTestCase):
     def test_moved_ambiguous_missing_and_edited(self):
         self.file.write_text("\n" + self.body)
         result = check(self.out, self.root, ["flows/change.md"])
-        self.assertEqual(result["review"][0]["evidence"][0]["current_line"], 2)
+        self.assertEqual((result["review"], result["unchanged_claims"]), ([], 0))
+        self.assertEqual({item["claim"]: item["evidence"][0]["current_line"] for item in result["moved"]},
+                         {"saves": 2, "entry": 2})
         self.file.write_text("\n" + self.body * 2)
         self.assertEqual(check(self.out, self.root, ["flows/change.md"])["review"][0]["evidence"][0]["status"],
                          "ambiguous")
@@ -330,6 +332,61 @@ class ClaimChangeTests(WorkspaceTestCase):
         with (self.out / "flows/change.md").open("ab") as dst:
             dst.write(b"user edit")
         self.assertEqual(check(self.out, self.root, ["flows/change.md"])["note_issues"], {"flows/change.md": "edited"})
+
+    def cite(self, body, *spans):
+        """Save one claim per (line, text) over a fresh file, and return a function that checks an edited file."""
+        root = self.root / "cite"
+        root.mkdir()
+        (root / "a.py").write_text(body)
+        claims = {f"c{line}": [{"path": "a.py", "line": line, "text": text}] for line, text in spans}
+        out = root / "docs"
+        save(out, root, {"documents": {"index.md": {"body": "x", "claims": claims}}})
+
+        def recheck(edited):
+            (root / "a.py").write_text(edited)
+            result = check(out, root, [])
+            return {item["claim"]: item["evidence"][0] for item in result["review"] + result["moved"]}, result
+
+        return recheck
+
+    def test_a_repeated_line_is_moved_when_its_neighbors_shifted_to_that_copy(self):
+        body = "a\nsame\nb\nsame\nc\n"
+        recheck = self.cite(body, (1, "a"), (2, "same"), (3, "b"), (4, "same"))
+        found, result = recheck("new\n" + body)
+        self.assertEqual({claim: item["current_line"] for claim, item in found.items()},
+                         {"c1": 2, "c2": 3, "c3": 4, "c4": 5})
+        self.assertFalse(result["review"])
+        # The neighbors disagree about the shift, so nothing says which copy is the cited one.
+        found, result = recheck("new\na\nx\nsame\nx\nb\nsame\nc\n")
+        self.assertEqual(found["c2"]["status"], "ambiguous")
+        self.assertIn("c2", [item["claim"] for item in result["review"]])
+        self.assertNotIn("candidates", found["c2"])
+
+    def test_editing_one_of_two_identical_lines_is_not_taken_for_a_move(self):
+        body = "lock()\nread()\nlock()\nwrite()\n"
+        recheck = self.cite(body, (3, "lock()"))
+        found, result = recheck("lock()\nread()\nunlock()\nwrite()\n")
+        self.assertEqual((found["c3"]["status"], result["moved"]), ("ambiguous", []))
+        self.assertEqual([item["claim"] for item in result["review"]], ["c3"])
+
+    def test_a_record_without_the_uniqueness_flag_needs_a_neighbor_to_count_as_moved(self):
+        recheck = self.cite("a\nb\n", (1, "a"))
+        path = self.root / "cite/docs/.code-handover/index.md.json"
+        records = json.loads(path.read_text())
+        for record in records.values():
+            del record["claims"]["c1"][0]["unique"]
+        path.write_text(json.dumps(records))
+        found, result = recheck("new\na\nb\n")
+        self.assertEqual((found["c1"]["status"], len(result["review"])), ("ambiguous", 1))
+
+    def test_cited_lines_that_changed_order_still_need_another_read(self):
+        recheck = self.cite("check()\nsave()\n", (1, "check()"), (2, "save()"))
+        found, result = recheck("save()\ncheck()\n")
+        self.assertEqual({claim: item["status"] for claim, item in found.items()},
+                         {"c1": "reordered", "c2": "reordered"})
+        self.assertFalse(result["moved"])
+        found, result = recheck("\ncheck()\n\nsave()\n")
+        self.assertEqual(({item["status"] for item in found.values()}, result["review"]), ({"moved"}, []))
 
     def test_rebind_after_review_and_no_silent_baseline_drop(self):
         self.file.write_text(self.body.replace("allowed", "!allowed"))
@@ -692,13 +749,18 @@ class WorkflowCommandTests(unittest.TestCase):
         result = {"review": [{"note": "n,ote::x.md", "claim": "50%\n::error::pwned",
                               "evidence": [{"path": "a:b.py", "line": 3, "status": "changed"}]}],
                   "undocumented_routes": {"listed": [{"path": "w,e::ird.py", "line": 4, "entry": "GET /x\r\n::error::y"}]},
+                  "moved": [{"note": "m,v::x.md", "claim": "c", "evidence": [
+                      {"path": "p\n::error::q", "line": 1, "status": "moved", "current_line": 2}]}],
                   "note_issues": {"b,a::d.md": "invalid_record"}, "unchanged_claims": 0,
                   "record_errors": {"b,a::d.md": "bad\n::error::z"}}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             handover.annotations(result, Path("docs"), Path("."))
         lines = out.getvalue().splitlines()
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 4)
+        moved = lines.pop(2)
+        self.assertEqual(moved, "::notice file=docs/m%2Cv%3A%3Ax.md::Cited lines moved but did not change: "
+                                "p%0A::error::q:1 is now line 2")
         self.assertTrue(all(line.startswith(("::warning file=", "::notice file=")) for line in lines))
         # Data after the closing `::` stays on one line, so `::error::` inside it is not a command.
         issue, warning, notice = (line.split("::")[1] for line in lines)

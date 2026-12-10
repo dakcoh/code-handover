@@ -61,28 +61,36 @@ class SourceBlocks:
         if lines[line - 1:line - 1 + len(block)] != block:
             found = lines[line - 1] if line <= len(lines) else f"(the file has only {len(lines)} lines)"
             raise ValueError(f"Reviewed excerpt does not match {path}:{line}; the file has {found[:80]!r} there")
-        return {"path": path, "line": line, "length": len(block), "first": fingerprint(block[0]),
+        span = {"path": path, "line": line, "length": len(block), "first": fingerprint(block[0]),
                 "sha256": fingerprint("\n".join(block))}
+        return {**span, "unique": len(self.positions(span, lines)) == 1}
 
-    def compare(self, span):
-        path, line, length = span["path"], span["line"], span["length"]
-        lines = self.read(path)
-        if lines is None:
-            return {"status": "unavailable"}
-        def same(offset):
-            block = lines[offset:offset + length]
-            return len(block) == length and fingerprint("\n".join(block)) == span["sha256"]
-        if same(line - 1):
-            return {"status": "unchanged"}
+    @staticmethod
+    def same(span, lines, offset):
+        block = lines[offset:offset + span["length"]]
+        return len(block) == span["length"] and fingerprint("\n".join(block)) == span["sha256"]
+
+    def positions(self, span, lines):
+        """Every line where the block occurs."""
+        path = span["path"]
         if path not in self.starts:
             offsets = defaultdict(list)
             for n, value in enumerate(lines):
                 offsets[fingerprint(value)].append(n)
             self.starts[path] = offsets
-        positions = [i + 1 for i in self.starts[path].get(span["first"], ()) if same(i)]
-        if len(positions) == 1:
+        return [n + 1 for n in self.starts[path].get(span["first"], ()) if self.same(span, lines, n)]
+
+    def compare(self, span):
+        lines = self.read(span["path"])
+        if lines is None:
+            return {"status": "unavailable"}
+        if self.same(span, lines, span["line"] - 1):
+            return {"status": "unchanged"}
+        positions = self.positions(span, lines)
+        # With copies in the file when it was cited, one left over may be another copy while the cited one was edited.
+        if len(positions) == 1 and span.get("unique"):
             return {"status": "moved", "current_line": positions[0]}
-        return {"status": "ambiguous" if positions else "changed"}
+        return {"status": "ambiguous", "candidates": positions} if positions else {"status": "changed"}
 
 
 def source_ref(root, note):
@@ -123,9 +131,80 @@ def valid_record(record):
         for span in spans:
             if not (isinstance(span, dict) and isinstance(span.get("path"), str)
                     and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "length"))
-                    and all(isinstance(span.get(key), str) for key in ("sha256", "first"))):
+                    and all(isinstance(span.get(key), str) for key in ("sha256", "first"))
+                    and type(span.get("unique", False)) is bool):
                 return False
     return True
+
+
+def span_key(span):
+    return span["path"], span["line"], span["length"], span["sha256"]
+
+
+def observe(record, sources):
+    """Compare every span of a note, using the spans around it in the same file to tell a shift from a change."""
+    observations = {}
+    by_file = defaultdict(list)
+    for spans in record["claims"].values():
+        for span in spans:
+            key = span_key(span)
+            if key not in observations:
+                observations[key] = sources.compare(span)
+                by_file[span["path"]].append(key)
+    for keys in by_file.values():
+        keys.sort(key=lambda key: key[1])
+        settle_repeated_blocks(keys, observations)
+        flag_reordered_blocks(keys, observations)
+    for observation in observations.values():
+        observation.pop("candidates", None)
+    return observations
+
+
+def shift(key, observation):
+    if observation["status"] == "unchanged":
+        return 0
+    return observation["current_line"] - key[1] if observation["status"] == "moved" else None
+
+
+def settle_repeated_blocks(keys, observations):
+    """A block that was not unique is only moved when the nearest settled spans shifted to one of its copies."""
+    shifts = [shift(key, observations[key]) for key in keys]
+    following = None
+    after = [None] * len(keys)
+    for index in range(len(keys) - 1, -1, -1):
+        after[index] = following
+        following = shifts[index] if shifts[index] is not None else following
+    before = None
+    for index, key in enumerate(keys):
+        if observations[key]["status"] == "ambiguous":
+            nearest = {value for value in (before, after[index]) if value is not None}
+            if len(nearest) == 1:
+                line = key[1] + nearest.pop()
+                if line in observations[key]["candidates"]:
+                    observations[key] = {"status": "moved", "current_line": line}
+        elif shifts[index] is not None:
+            before = shifts[index]
+
+
+def flag_reordered_blocks(keys, observations):
+    """Identical lines in a different order can behave differently, so they need another read."""
+    settled = [(key, key[1] + shift(key, observations[key])) for key in keys
+               if shift(key, observations[key]) is not None]
+    settled.sort(key=lambda item: (item[0][1], item[1]))
+    reordered = set()
+    highest = 0
+    for key, line in settled:
+        if line < highest:
+            reordered.add(key)
+        highest = max(highest, line)
+    lowest = None
+    for key, line in reversed(settled):
+        if lowest is not None and line > lowest:
+            reordered.add(key)
+        lowest = line if lowest is None else min(lowest, line)
+    for key in reordered:
+        if observations[key]["status"] == "moved":
+            observations[key]["status"] = "reordered"
 
 
 def check_note(name, record, sources, result, note):
@@ -137,13 +216,16 @@ def check_note(name, record, sources, result, note):
     if record_root(record, note) != sources.root:
         result["note_issues"][name] = "different_source_root"
         return
+    observations = observe(record, sources)
     for claim, spans in record["claims"].items():
         changes = []
         for span in spans:
-            observation = sources.compare(span)
+            observation = observations[span_key(span)]
             if observation["status"] != "unchanged":
                 changes.append({"path": span["path"], "line": span["line"], "length": span["length"], **observation})
-        if changes:
-            result["review"].append({"note": name, "claim": claim, "evidence": changes})
-        else:
+        if not changes:
             result["unchanged_claims"] += 1
+            continue
+        # Lines that only shifted still say what the claim says. The citation is off, the claim is not.
+        shifted = all(change["status"] == "moved" for change in changes)
+        result["moved" if shifted else "review"].append({"note": name, "claim": claim, "evidence": changes})

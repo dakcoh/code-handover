@@ -32,7 +32,7 @@
     <text x="122" y="177" font-size="16" fill="#365574">먼저 열기</text>
     <use href="#folder" x="62" y="219"/>
     <text x="122" y="242" font-family="monospace" font-size="21" font-weight="700" fill="#214469">details/</text>
-    <text x="122" y="268" font-size="16" fill="#4c687f">상세 문서와 그림</text>
+    <text x="122" y="268" font-size="16" fill="#4c687f">구조와 업무별 문서</text>
     <text x="336" y="104" font-family="monospace" font-size="19" font-weight="700" fill="#253e56">details/</text>
     <path d="M336 115H856" stroke="#e1e9f1"/>
     <use href="#file" x="345" y="130"/>
@@ -49,7 +49,7 @@
       <text x="345" y="215">시스템 구조와 데이터 이동</text>
       <text x="608" y="215">상품 기능과 코드 근거</text>
       <text x="345" y="311">업무별 처리 순서</text>
-      <text x="608" y="311">구성도와 흐름도</text>
+      <text x="608" y="311">요청한 이미지 (있을 때)</text>
     </g>
   </g>
 </svg>

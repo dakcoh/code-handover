@@ -1,18 +1,17 @@
 """Trace selected Nuxt calls through source bindings. All destinations are candidates."""
 
-import posixpath
 import re
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from nuxt_requests import NUXT_CONFIG, fields, literal, options_at, simple_path, with_base
+from nuxt_services import NAME, TYPE_ARGUMENTS, exported, function_parts, imports, module_script
 from source_lex import MARKUP_COMMENT, SCRIPT_BLOCK, blank, client_views
 
 
-NAME = r'[A-Za-z_$][\w$]*'
 BRANCH = re.compile(r'\bconst\s+(' + NAME + r')\s*=\s*import\.meta\.(server|client)\s*\?\s*'
                     r'(' + NAME + r')\.((?:public\.)?\w+)\s*:\s*\3\.((?:public\.)?\w+)[ \t]*;?[ \t]*(?:\n|$)')
-SERVICE_IMPORT = re.compile(r"""\bimport\s*\{\s*(\w+)\s*\}\s*from\s*['"]([.~@][\w./@~-]*)['"]""")
+URL_ARGUMENT = re.compile(r"""\s*(?:(['"])([^'"\s]+)\1|`([^`\\\n]*)`)\s*(?=[,)])""")
+NOT_A_SERVICE = {"if", "while", "for", "switch", "catch", "return", "typeof", "await", "function", "console"}
 INJECTION = re.compile(r'\bconst\s*\{\s*(\$\w+)\s*\}\s*=\s*useNuxtApp\(\s*\)')
 VERBS = r'get|post|put|delete|patch'
 CONFIG_EXPORT = re.compile(r'\bexport\s+default\s+defineNuxtConfig\(\s*\{')
@@ -211,63 +210,74 @@ def wrapper(plugin, injection, verb):
         ]
 
 
+def request_path(script, start, end=None):
+    """The literal path of a request argument. A template variable counts only when it fills a whole segment."""
+    match = URL_ARGUMENT.match(script.source, start, len(script.source) if end is None else end)
+    if not match:
+        return None
+    if match[2] is not None:
+        path = match[2].partition("?")[0]
+        return path if simple_path(path) else None
+    path = re.sub(r"\$\{[^{}]*\}", "{}", match[3]).partition("?")[0]
+    first, *rest = path.strip("/").split("/")
+    if simple_path(first) and all(segment == "{}" or simple_path(segment) for segment in rest):
+        return path
+    return None
+
+
 def service_calls(caller, app, scripts):
+    """Yield (call, injected name, verb, url, steps). A None verb means the request needs a source read."""
     injected = list(INJECTION.finditer(caller.code))
     if len(injected) != 1:
         return
-    token = injected[0][1]
-    direct = re.compile(r'(?<![\w$.])' + re.escape(token) + r"""\.(""" + VERBS + r""")\s*\(\s*(['"])([^'"\s]+)\2\s*(?=[,)])""")
-    for hit in caller.matches(direct):
-        if caller.visible_at(injected[0].start(), hit.start()) and simple_path(hit[3]):
-            yield caller.at(hit.start()), token, hit[1], hit[3], [dict(caller.at(injected[0].start()), kind="inject")]
-    for imp in caller.matches(SERVICE_IMPORT):
-        symbol, spec = imp.groups()
-        base = app / spec[2:] if spec.startswith(("~/", "@/")) else caller.path.parent / spec
-        base = Path(posixpath.normpath(base.as_posix()))
-        found = [s for p, s in scripts.items() if p == base or
-                 (not base.suffix and p.with_suffix("") == base and p.suffix in {".js", ".ts", ".mjs"})]
-        if len(found) != 1:
+    inject = injected[0]
+    token = inject[1]
+    found = dict(caller.at(inject.start()), kind="inject")
+    direct = re.compile(r'(?<![\w$.])' + re.escape(token) + r'\.(' + VERBS + r')\s*' + TYPE_ARGUMENTS + r'\(')
+    for hit in direct.finditer(caller.code, inject.end()):
+        if not caller.visible_at(inject.start(), hit.start()):
             continue
-        service = found[0]
-        exported = list(re.finditer(r'\bexport\s+const\s+' + symbol + r'\s*=\s*\{', service.code))
-        if len(exported) != 1:
-            continue
-        spans, export_end = fields(service.code, exported[0].end() - 1)
-        if export_end is None:
-            continue
-        members_by_name = {}
-        for start, end in spans:
-            if not service.source[start:end].strip():
-                continue
-            member = re.match(r'\s*(?:async\s+)?(\w+)\s*([:(])', service.source[start:end])
-            if not member or member[1] in members_by_name:
-                break
-            members_by_name[member[1]] = (start, end)
+        path = request_path(caller, hit.end())
+        call = caller.at(hit.start())
+        if path:
+            yield call, token, hit[1], path, [found]
         else:
-            yield from forwarded_calls(caller, imp, injected[0], symbol, service, members_by_name)
+            yield dict(call, service_call=f"{token}.{hit[1]}"), token, None, None, [found]
+
+    imported = {}
+    for match, local, name, module in imports(caller):
+        imported[local] = None if local in imported else (match, name, module)
+    passed = re.compile(r'(?<![\w$.])(' + NAME + r')(?:\.(' + NAME + r'))?\s*\(\s*' + re.escape(token) + r'\s*(?=[,)])')
+    for call in passed.finditer(caller.code, inject.end()):
+        receiver, member = call.groups()
+        if receiver in NOT_A_SERVICE or not caller.visible_at(inject.start(), call.start()):
+            continue
+        site = caller.at(call.start())
+        steps, requests = [found], []
+        if imported.get(receiver):
+            match, name, module = imported[receiver]
+            steps = [dict(caller.at(match.start()), kind="import"), found]
+            service = module_script(caller, app, module, scripts)
+            requests = list(service_requests(service, name, member)) if service else []
+        for verb, url, location in requests:
+            yield site, token, verb, url, steps + [location]
+        if not requests:
+            label = receiver + (f".{member}" if member else "")
+            yield dict(site, service_call=label), token, None, None, steps
 
 
-def forwarded_calls(caller, imp, injected, symbol, service, members_by_name):
-    token = injected[1]
-    calls = re.compile(r'(?<![\w$.])' + symbol + r'\.(\w+)\s*\(\s*' + re.escape(token) + r'\s*(?=[,)])')
-    for call in calls.finditer(caller.code, injected.end()):
-        if call[1] not in members_by_name or not caller.visible_at(injected.start(), call.start()):
-            continue
-        start, end = members_by_name[call[1]]
-        method = re.compile(r'\s*(?:async\s+)?' + call[1] + r'\s*\(\s*(\w+)\s*(?:,[^()]*)?\)\s*\{')
-        declaration = method.match(service.code, start, end)
-        if not declaration:
-            continue
-        receiver = declaration[1]
-        request = re.compile(r'(?<![\w$.])' + receiver + r"""\.(""" + VERBS + r""")\s*\(\s*(['"])([^'"\s]+)\2\s*(?=[,)])""")
-        for hit in request.finditer(service.source, declaration.end(), end):
-            if (simple_path(hit[3]) and not service.code[hit.start()].isspace()
-                    and not service.reassigned_before(receiver, declaration.end(), hit.start())):
-                yield caller.at(call.start()), token, hit[1], hit[3], [
-                    dict(caller.at(imp.start()), kind="import"),
-                    dict(caller.at(injected.start()), kind="inject"),
-                    dict(service.at(hit.start()), kind="service_request"),
-                ]
+def service_requests(service, name, member):
+    """Literal requests that an exported function sends through the client it receives first."""
+    span = exported(service.code, name).get(member)
+    parts = function_parts(service.code, *span) if span else None
+    if not parts:
+        return
+    receiver, start, end = parts
+    request = re.compile(r'(?<![\w$.])' + re.escape(receiver) + r'\.(' + VERBS + r')\s*' + TYPE_ARGUMENTS + r'\(')
+    for hit in request.finditer(service.code, start, end):
+        path = request_path(service, hit.end(), end)
+        if path and not service.reassigned_before(receiver, start, hit.start()):
+            yield hit[1], path, dict(service.at(hit.start()), kind="service_request")
 
 
 def trace_routes(scripts, configs, requests, groups, limit):
@@ -329,6 +339,9 @@ def trace_routes(scripts, configs, requests, groups, limit):
         for call, injection, verb, url, steps in service_calls(caller, app, scripts):
             if len(traces) >= limit:
                 return traces
+            if verb is None:
+                emit(call, app, "unknown", None, steps, reason="service_call")
+                continue
             cache_key = (app, injection)
             if cache_key not in provider_cache:
                 provider_cache[cache_key] = [p for p in plugins if provides(p, injection)]

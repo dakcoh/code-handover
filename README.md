@@ -56,15 +56,15 @@ GitHub Actions:
     docs: docs/shop_code-handover/shop_20261210090000
 ```
 
-로컬에서는 `python handover.py --output <문서 폴더> check --root <소스> --strict`를 실행합니다. `--strict`는 낡은 주장이 있을 때뿐 아니라 문서 폴더나 소스 루트를 잘못 지정해 아무 주장도 검사하지 못했을 때, 근거 기록이 손상됐을 때도 실패합니다. 손으로 고친 노트도 기록된 주장은 계속 검사합니다. `--discover <소스 경로...>`를 더하면 문서에 언급되지 않은 새 라우트 등록도 후보로 알려 줍니다. 전체 예시는 [handover-drift.yml](examples/handover-drift.yml)입니다.
+로컬에서는 `python handover.py --output <문서 폴더> check --root <소스> --strict`를 실행합니다. `--strict`는 낡은 주장이 있을 때뿐 아니라 문서 폴더나 소스 루트를 잘못 지정해 아무 주장도 검사하지 못했을 때, 근거 기록이 손상됐을 때도 실패합니다. 인용한 줄이 내용 그대로 위치만 옮겨졌다면 실패하지 않고 알림만 남깁니다. 손으로 고친 노트도 기록된 주장은 계속 검사합니다. `--discover <소스 경로...>`를 더하면 문서에 언급되지 않은 새 라우트 등록도 후보로 알려 줍니다. 전체 예시는 [handover-drift.yml](examples/handover-drift.yml)입니다.
 
 ## 폴더 구조
 
 <p align="center">
-  <img src="docs/assets/handover-folder.svg" width="840" alt="프로젝트 폴더 안의 날짜별 회차 폴더에 index.md와 details가 있습니다. details에는 아키텍처와 구성별 문서, 업무 흐름과 그림이 있습니다.">
+  <img src="docs/assets/handover-folder.svg" width="840" alt="프로젝트 폴더 안의 날짜별 회차 폴더에 index.md와 details가 있습니다. details에는 아키텍처와 구성별 문서, 업무 흐름 문서가 있습니다.">
 </p>
 
-새 실행마다 `{프로젝트명}_code-handover/{프로젝트명}_YYYYMMDDHHmmss/`에 결과를 모읍니다. 해당 회차의 `index.md`를 열고 맡은 업무를 고르면 상세 문서로 이동합니다. 구조를 먼저 보려면 `details/architecture.md`, 처리 조건이나 실패 대응을 보려면 `details/flows/`를 엽니다. 회차 폴더를 통째로 공유하면 문서 링크와 그림을 함께 열 수 있습니다.
+새 실행마다 `{프로젝트명}_code-handover/{프로젝트명}_YYYYMMDDHHmmss/`에 결과를 모읍니다. 해당 회차의 `index.md`를 열고 맡은 업무를 고르면 상세 문서로 이동합니다. 구조를 먼저 보려면 `details/architecture.md`, 처리 조건이나 실패 대응을 보려면 `details/flows/`를 엽니다. 회차 폴더를 통째로 공유하면 문서 링크도 함께 열립니다.
 
 [업무 흐름 문서 예시](examples/java-order-cancellation.md) · [산출물 규격](plugins/code-handover/skills/code-handover/references/document-standard.md)
 

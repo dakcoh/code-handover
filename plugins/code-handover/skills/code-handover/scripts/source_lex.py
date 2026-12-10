@@ -62,6 +62,10 @@ def client_views(body, *, markup=False):
     return "".join(chunks) + padding[previous:], "".join(code_chunks) + padding[previous:]
 
 
+class UnsupportedCommentFilter(ValueError):
+    """No comment filter exists for this file type."""
+
+
 def uncomment_lines(path, lines):
     body = "\n".join(lines)
     suffix = path.suffix.lower()
@@ -72,5 +76,5 @@ def uncomment_lines(path, lines):
     elif suffix == ".sql":
         source, _ = lexical_views(body, SQL_LEXEME)
     else:
-        raise ValueError("comment filtering supports Java, JS/TS, Vue scripts and SQL")
+        raise UnsupportedCommentFilter("comment filtering supports Java, JS/TS, Vue scripts and SQL")
     return source.split("\n")

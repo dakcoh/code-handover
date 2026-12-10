@@ -86,6 +86,31 @@ class StrictCheckTests(WorkspaceTestCase):
         self.assertTrue([line for line in lines if line.startswith("::warning file=")
                          and "Handover note index.md was not checked: missing" in line])
 
+    def test_lines_that_only_moved_are_a_notice_and_do_not_fail(self):
+        for path in self.source.rglob("*.*"):
+            if path.suffix in {".java", ".jsx", ".mjs"}:
+                path.write_text("// added above\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        code, report, _ = self.check()
+        self.assertEqual((code, report["strict_failures"], report["unchanged_claims"], report["review"]),
+                         (0, [], 0, []))
+        self.assertEqual(len(report["moved"]), 4)
+        done = subprocess.run([sys.executable, "-B", str(WRITER), "--output", str(self.out), "check", "--root",
+                               str(self.source), "--strict", "--format", "github"], capture_output=True)
+        lines = [line for line in done.stdout.decode("utf-8").splitlines() if line.startswith("::")]
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("mvc/OrderController.java:15 is now line 16", lines[0])
+        self.assertTrue(lines[0].startswith("::notice file="))
+
+    def test_a_real_change_still_fails_when_other_lines_only_moved(self):
+        for name, old in (("mvc/OrderController.java", "service.cancel(id)"), ("jpa/JpaCancellation.java", None)):
+            path = self.source / name
+            text = path.read_text(encoding="utf-8")
+            path.write_text("// added above\n" + (text.replace(old, "!" + old) if old else text), encoding="utf-8")
+        code, report, _ = self.check()
+        self.assertEqual((code, [item["claim"] for item in report["review"]]), (1, ["실패하면 409"]))
+        self.assertEqual([item["claim"] for item in report["moved"]], ["JPA 구현이 이벤트를 발행한다"])
+
     def test_evidence_records_are_not_searched_as_source(self):
         code, report, _ = run_cli(PROBE, "--root", str(self.source), "search", "sha256", ".")
         self.assertEqual((code, report["matches"]), (0, []))

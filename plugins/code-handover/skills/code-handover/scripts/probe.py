@@ -8,7 +8,7 @@ import re
 import sys
 
 from web_links import collect_links
-from source_lex import uncomment_lines
+from source_lex import UnsupportedCommentFilter, uncomment_lines
 from unused_java import private_method_hints
 from java_evidence import CLIENT_SUFFIXES, SOURCE_SUFFIXES, hints
 from path_roles import candidate_roles, feature_entry_kind, is_test_path
@@ -266,6 +266,8 @@ def web_links(root, args, result):
         raise ValueError("Use --trace-routes and name the assumed --environment with deployment files.")
     if args.environment and not deployment:
         raise ValueError("--environment requires --compose or --gateway.")
+    if args.trace_routes and args.family and "http" not in args.family:
+        raise ValueError("--trace-routes needs --family http.")
     collect_links(root, args, result, source_files, read_text)
     if deployment:
         from deployment_routes import deployment_context
@@ -348,13 +350,17 @@ def verify(root, args, result):
     anchors = result["anchors"] = []
     result["ignore_comments"] = args.ignore_comments
     coverage = result["coverage"]
-    files = {}
+    files, unfiltered = {}, set()
     for path, expected_line, literal in checks:
         if path not in files:
             try:
                 lines = read_text(root, path, coverage)
                 if lines is not None and args.ignore_comments:
-                    lines = uncomment_lines(path, lines)
+                    try:
+                        lines = uncomment_lines(path, lines)
+                    except UnsupportedCommentFilter:
+                        # Compare the raw line and say so; failing would only teach callers to drop the flag.
+                        unfiltered.add(path)
                 files[path] = (lines, "unreadable")
             except (FileNotFoundError, MissingSourceError):
                 coverage["skipped"][path.as_posix()] = "file not found"
@@ -365,7 +371,8 @@ def verify(root, args, result):
         lines, failure = files[path]
         status = anchor_status(lines, expected_line, literal, exact=args.strict) if lines is not None else {"status": failure}
         anchors.append({
-            "path": path.as_posix(), "expected_line": expected_line, "literal": literal, **status
+            "path": path.as_posix(), "expected_line": expected_line, "literal": literal, **status,
+            **({"comments": "not filtered"} if path in unfiltered else {})
         })
 
 
@@ -417,6 +424,8 @@ def main():
     links_cmd.add_argument("--status", action="append", choices=["one_candidate", "ambiguous", "unpaired"],
                            help="List only candidates with this pairing status (repeatable); the rest are counted "
                                 "in coverage.candidates_filtered_out")
+    links_cmd.add_argument("--family", action="append", choices=["http", "java_call", "mybatis", "java_constant"],
+                           help="Collect only this kind of evidence (repeatable), so others do not use up --limit")
     links_cmd.add_argument("--compose", help="Selected source-relative Compose declaration")
     links_cmd.add_argument("--gateway", help="Selected source-relative Nginx declaration")
     links_cmd.add_argument("--environment", help="Label for the explicitly selected deployment declarations")
