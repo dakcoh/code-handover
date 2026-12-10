@@ -1,6 +1,7 @@
 """Score a finished handover folder against its source, with no model involved.
 
-Checks, in order: the delivery validates; every `path:line` citation points at a real file and line;
+Checks, in order: the delivery validates; every `path:line` citation points at a real file and line
+(a short file name is looked up in the list that ends the note);
 every required fact appears; no forbidden conclusion appears. Works on any run's output, so the same
 key can compare a run with the skill against a run without it.
 
@@ -17,9 +18,11 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "plugins/code-handover/skills/code-handover/scripts"))
 
+from citations import ends_with, listed_files  # noqa: E402
 from markdown_links import validate_delivery  # noqa: E402
 
-CITATION = re.compile(r"`([\w./-]+\.[A-Za-z0-9]+):(\d+)(?:[-–](\d+))?")
+CITATION = re.compile(r"`([\w./-]+\.[A-Za-z0-9]+):(\d+(?:[-–,]\d+)*)")
+LINES = re.compile(r"(\d+)(?:[-–](\d+))?")
 
 
 def read_notes(docs):
@@ -31,20 +34,24 @@ def check_citations(notes, root):
     total, invalid = 0, []
     lines_of = {}
     for name, text in notes.items():
+        listed = listed_files(text)
         for match in CITATION.finditer(text):
-            path, first = match[1], int(match[2])
-            last = int(match[3] or first)
-            total += 1
+            path = match[1]
+            named = [full for full in listed if ends_with(full, path)]
+            if len(named) == 1:
+                path = named[0]
             target = (root / path)
             if path not in lines_of:
                 lines_of[path] = (len(target.read_text(encoding="utf-8", errors="replace").splitlines())
                                   if target.is_file() and target.resolve().is_relative_to(root) else None)
             count = lines_of[path]
-            if count is None:
-                invalid.append({"note": name, "citation": match[0].strip("`"), "reason": "file not found"})
-            elif not 1 <= first <= last <= count:
-                invalid.append({"note": name, "citation": match[0].strip("`"),
-                                "reason": f"line outside 1..{count}"})
+            for first, last in LINES.findall(match[2]):
+                total += 1
+                if count is None:
+                    invalid.append({"note": name, "citation": f"{match[1]}:{first}", "reason": "file not found"})
+                elif not 1 <= int(first) <= int(last or first) <= count:
+                    invalid.append({"note": name, "citation": f"{match[1]}:{first}",
+                                    "reason": f"line outside 1..{count}"})
     return {"total": total, "valid": total - len(invalid), "invalid": invalid}
 
 

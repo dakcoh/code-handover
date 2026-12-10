@@ -1,4 +1,9 @@
-"""Check that the `path:line` citations in a note can be followed from the source root."""
+"""Keep `path:line` citations short in the text and followable from the list at the end of the note.
+
+Prose full of source-root paths is hard to read, and a bare file name is hard to follow. So the published text
+names the file and line once at the end of each paragraph or table cell, and the note ends with the full path of
+every file it shortened.
+"""
 
 from pathlib import Path
 import re
@@ -8,9 +13,31 @@ from markdown_links import CODE
 from source_scope import source_files
 
 
-CITATION = re.compile(r"\x60([^\x60\s:*<>|\"\\]+\.[A-Za-z]\w{0,9}):(\d+(?:[-–,]\d+)*)(?=[\x60\s])")
-SHORTENED = re.compile(r"\.{3}|…")
+CITATION = re.compile(r"\x60([^\x60\s:*<>|\"\\]+\.[A-Za-z]\w{0,9}):(\d+(?:[-–,]\d+)*)(\s[^\x60\n]*)?\x60")
+ONE = r"\x60([^\x60\s:]+\.[A-Za-z]\w*):([\d,–-]+)\x60"
+SHORT = re.compile(ONE)
+RUN = re.compile(rf"{ONE}(?:[ \t]*[,·][ \t]*{ONE})+")
+GROUP = re.compile(rf"[ \t]*\({ONE}(?:[ \t]*[,·][ \t]*{ONE})*\)")
+SHORTENED = re.compile(r"/?(?:\.{3}|…)/?")
+LIST_HEADING = "인용한 파일"
+LIST_INTRO = "본문에 파일명으로 적은 소스의 위치입니다."
+LIST = re.compile(rf"\n*^## {LIST_HEADING}[ \t]*\n.*?(?=^## |^\[인수인계 첫 장으로\]|\Z)", re.M | re.S)
+LISTED = re.compile(r"^- \x60([^\x60\n]+)\x60[ \t]*$", re.M)
+RETURN_LINK = re.compile(r"\n*^(\[인수인계 첫 장으로\]\([^)\n]*\))\s*\Z", re.M)
+# These names do not say which file they are, so the folder stays with them.
+COMMON_STEMS = {"index", "main", "mod", "page", "route", "layout", "default", "__init__", "application", "build",
+                "package", "pom", "config", "settings"}
 LISTED_ERRORS = 20
+LISTED_CHOICES = 4
+
+
+def listed_files(body):
+    """Full paths a published note lists for the file names in its text."""
+    return [path for section in LIST.findall(body.replace("\r\n", "\n")) for path in LISTED.findall(section)]
+
+
+def ends_with(full, tail):
+    return full == tail or full.endswith("/" + tail)
 
 
 class Citations:
@@ -26,35 +53,126 @@ class Citations:
                            if not (self.root / path).is_relative_to(self.output)]
         return self.listed
 
-    def error(self, path, numbers):
+    def is_source(self, path):
         plain = not path.startswith("/") and ".." not in path.split("/") and Path(path).as_posix() == path
-        if plain and (self.root / path).is_file():
-            lines = self.sources.read(path)
-            if lines is not None and max(numbers) > len(lines):
-                return f"{path}:{max(numbers)} is past the end of the file ({len(lines)} lines)"
+        return plain and (self.root / path).is_file()
+
+    def resolve(self, cited, hints):
+        """The full path a citation means, or None with the problem when several files fit."""
+        if cited in hints or self.is_source(cited):
+            return cited, None
+        parts = SHORTENED.split(cited)
+        head = parts[0] if len(parts) > 1 else ""
+        tail = parts[-1].removeprefix("./").lstrip("/")
+        if not tail:
+            return None, None
+        for names in (hints, self.files()):
+            found = [name for name in names if ends_with(name, tail) and (not head or name.startswith(head + "/"))]
+            if len(found) == 1:
+                return found[0], None
+            if found:
+                shown = ", ".join(found[:LISTED_CHOICES]) + (", ..." if len(found) > LISTED_CHOICES else "")
+                return None, f"{cited} fits {len(found)} files; write one of {shown}"
+        return None, None  # another repository, or a file that is not part of the source
+
+    def short_names(self, paths):
+        """The shortest ending of each path that names only that file in this note."""
+        names = {}
+        for path in paths:
+            parts = path.split("/")
+            size = 2 if parts[-1].split(".")[0].lower() in COMMON_STEMS or parts[-1].startswith("[") else 1
+            while size < len(parts):
+                name = "/".join(parts[-size:])
+                shared = any(other != path and ends_with(other, name) for other in paths)
+                if not shared and not (self.root / name).is_file():
+                    break
+                size += 1
+            names[path] = "/".join(parts[-size:])
+        return names
+
+    def past_end(self, path, numbers):
+        if not (self.root / path).is_file():
             return None
-        tail = SHORTENED.split(path)[-1].removeprefix("./").lstrip("/")
-        found = [name for name in self.files() if name == tail or name.endswith("/" + tail)] if tail else []
-        if not found:
-            return None  # another repository, or a file that is not part of the source
-        more = f" (or {len(found) - 1} other)" if len(found) > 1 else ""
-        return f"{path} is not a path from the source root; use {found[0]}{more}"
+        lines = self.sources.read(path)
+        last = max(int(number) for number in re.findall(r"\d+", numbers))
+        if lines is not None and last > len(lines):
+            return f"{path}:{last} is past the end of the file ({len(lines)} lines)"
+        return None
 
-    def errors(self, name, body):
-        text = CODE.sub(lambda match: "" if match["fence"] else match[0], body)
-        found = {}
-        for match in CITATION.finditer(text):
-            found.setdefault(match[1], set()).update(int(n) for n in re.findall(r"\d+", match[2]))
-        for path, numbers in found.items():
-            problem = self.error(path, numbers)
+    def readable(self, body, previous=""):
+        """The body as it is published, and the citations in it that a reader could not follow."""
+        hints = list(dict.fromkeys(listed_files(body) + listed_files(previous)))
+        stripped = LIST.sub("\n\n", body)
+        fences = [match.span() for match in CODE.finditer(stripped) if match["fence"]]
+        cited = [match for match in CITATION.finditer(stripped)
+                 if not any(start <= match.start() < end for start, end in fences)]
+        hints += dict.fromkeys(match[1] for match in cited if match[1] not in hints and "/" in match[1]
+                               and self.is_source(match[1]))
+        full, problems = {}, {}
+        for match in cited:
+            path, problem = self.resolve(match[1], hints)
+            if path is not None:
+                full[match.start()] = path
+                problem = self.past_end(path, match[2])
             if problem:
-                yield f"{name}: {problem}"
+                problems[problem] = None
+        names = self.short_names(sorted(set(full.values())))
+
+        def shorten(match):
+            path = full.get(match.start())
+            return match[0] if path is None else f"`{names[path]}:{match[2]}{match[3] or ''}`"
+
+        text = CITATION.sub(shorten, stripped)
+        pieces, place = [], 0
+        for match in CODE.finditer(text):
+            if match["fence"]:
+                pieces += [gather_citations(text[place:match.start()]), match[0]]
+                place = match.end()
+        text = "".join(pieces) + gather_citations(text[place:])
+        return add_list(text, [path for path, name in names.items() if name != path]), list(problems)
 
 
-def require_citations(bodies, root, output, sources):
-    """Refuse notes whose reader could not find the cited line. ``bodies`` maps note names to Markdown."""
-    citations = Citations(root, output, sources)
-    errors = [error for name, body in bodies.items() for error in citations.errors(name, body)]
+def one_per_file(text):
+    """`A.java:3`, `B.java:1`, `A.java:9` reads better as `A.java:3,9`, `B.java:1`."""
+    files = {}
+    for name, numbers in SHORT.findall(text):
+        files.setdefault(name, {}).update(dict.fromkeys(numbers.split(",")))
+    return ", ".join(f"`{name}:{','.join(numbers)}`" for name, numbers in files.items())
+
+
+def gather(text):
+    """Move bracketed citations scattered through a paragraph or cell to its end."""
+    text = RUN.sub(lambda match: one_per_file(match[0]), text)
+    groups = [match[0] for match in GROUP.finditer(text)]
+    if len(groups) < 2:
+        return text
+    prose = GROUP.sub("", text)
+    kept = prose.rstrip()
+    return f"{kept} ({one_per_file(''.join(groups))}){prose[len(kept):]}"
+
+
+def gather_citations(text):
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith("|"):
+            lines[number] = "".join(gather(cell) for cell in re.split(r"(?<!\\)(\|)", line))
+        elif not line.startswith("#"):
+            lines[number] = gather(line)
+    return "\n".join(lines)
+
+
+def add_list(body, paths):
+    if not paths:
+        return body
+    back = RETURN_LINK.search(body)
+    text = (body[:back.start()] if back else body).rstrip()
+    text += f"\n\n## {LIST_HEADING}\n\n{LIST_INTRO}\n\n" + "\n".join(f"- `{path}`" for path in paths) + "\n"
+    return text + (f"\n{back[1]}\n" if back else "")
+
+
+def require_citations(problems):
+    """Refuse notes whose reader could not find the cited line. ``problems`` maps note names to messages."""
+    errors = [f"{name}: {message}" for name, messages in problems.items() for message in messages]
     if errors:
         hidden = len(errors) - LISTED_ERRORS
         raise ValueError("\n".join(errors[:LISTED_ERRORS] + ([f"and {hidden} more"] if hidden > 0 else [])))

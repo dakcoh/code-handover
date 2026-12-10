@@ -7,7 +7,7 @@ An entry file may register several paths or expose several actions. Check the ac
 Start here. It needs no review file and finishes in one run, whatever the size of the project.
 
 ```text
-python handover.py features --root <source> web server --plan plan.json
+python handover.py features --root <source> web server --draft <draft>
 python handover.py --output <delivery> features --root <source> web server
 ```
 
@@ -67,7 +67,7 @@ A large frontend can produce hundreds of action entries. Read `summary.by_kind` 
 ## Compare the draft and the published notes
 
 ```text
-python handover.py --output <delivery> features --root <source> web server --review features.json --plan plan.json
+python handover.py --output <delivery> features --root <source> web server --review features.json --draft <draft>
 python handover.py --output <delivery> features --root <source> web server --review features.json
 ```
 

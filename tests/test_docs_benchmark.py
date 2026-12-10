@@ -33,7 +33,7 @@ class DocumentScorerTests(WebOrdersHandover):
     def test_wrong_citations_and_forbidden_conclusions_fail(self):
         note = self.out / "details/flows/cancel.md"
         text = note.read_text(encoding="utf-8")
-        note.write_text(text.replace("mvc/OrderController.java:15", "mvc/OrderController.java:900")
+        note.write_text(text.replace("OrderController.java:15", "OrderController.java:900")
                         + "\n`ui/Missing.jsx:1` 구현은 단일 구현이다.\n", encoding="utf-8")
         code, report, _ = self.score()
         self.assertEqual(code, 1)
@@ -146,8 +146,8 @@ class CompareTests(WebOrdersHandover):
         worse = self.root / "worse"
         shutil.copytree(self.out, worse)
         note = worse / "details/flows/cancel.md"
-        note.write_text(note.read_text(encoding="utf-8").replace("mvc/OrderController.java:15",
-                                                                 "mvc/Nope.java:15").replace("409", "오류"),
+        note.write_text(note.read_text(encoding="utf-8").replace("OrderController.java:15`",
+                                                                 "Nope.java:15`").replace("409", "오류"),
                         encoding="utf-8")
         code, report, error = run_cli(BENCHMARKS / "ab_compare.py", "--root", str(self.source), "--with", str(self.out),
                                       "--without", str(worse), "--json")

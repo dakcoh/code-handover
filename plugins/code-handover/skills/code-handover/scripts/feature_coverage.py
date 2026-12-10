@@ -5,6 +5,7 @@ from fnmatch import fnmatchcase
 from html.parser import HTMLParser
 import re
 
+from citations import CITATION
 from decorator_routes import registrations
 from evidence_changes import SourceBlocks, capture_claims
 from java_evidence import PAGE_SUFFIXES
@@ -19,6 +20,7 @@ LOCAL_URL = re.compile(r"/(?!/)[\w./~%:@*?=&+#{}\[\]()$-]*")
 NUXT_EXPORT = re.compile(r"\bexport\s+default\s+defineNuxtConfig\s*\(\s*\{")
 PROPERTY = re.compile(r'''\s*("[^"\n]+"|'[^'\n]+'|[A-Za-z_]\w*)\s*:\s*''')
 STYLE = re.compile(r"<style\b[^>]*>[\s\S]*?(?:</style\s*>|\Z)", re.I)
+CITED = re.compile(rf"[ \t]*\(?{CITATION.pattern}(?:[ \t]*[,·][ \t]*{CITATION.pattern})*\)?")
 JS_MENU = re.compile(r'''\bpath\s*:\s*("[^"\n]+"|'[^'\n]+')(?=\s*[,}])''')
 JSX_PATH = r'''("[^"\n]+"|'[^'\n]+')'''
 REACT_ROUTE = re.compile(r"<Route\b[^<>]*?\s+path\s*=\s*(?:" + JSX_PATH + r"|\{\s*" + JSX_PATH + r"\s*\})")
@@ -201,7 +203,8 @@ def collect_features(root, args):
 
 
 def normalize(text):
-    return " ".join(text.split())
+    """Text to compare. `save` moves and shortens citations, and the evidence is checked on its own."""
+    return " ".join(CITED.sub("", text).split())
 
 
 def visible_statements(body, section):
@@ -302,7 +305,7 @@ def verify_features(features, records, sources, get_note):
             if place not in sections:
                 sections[place] = visible_statements(get_note(note), section)
             expected = required_text(record, feature, sources)
-            if normalize(expected) not in sections[place]:
+            if not normalize(expected) or normalize(expected) not in sections[place]:
                 raise ValueError(f"Expected statement is missing at {note} / {section}: {expected}")
             if feature and feature.get("expected_row"):
                 prefix = f"| `{feature['entry']}` |"

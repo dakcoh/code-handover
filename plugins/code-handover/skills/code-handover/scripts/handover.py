@@ -11,8 +11,8 @@ import tempfile
 from typing import NamedTuple, Optional
 
 from probe import add_source_scope_flags
-from citations import require_citations
-from document_render import plan_example, render_document
+from citations import Citations, require_citations
+from document_render import dense_lines, draft_sections, plan_example, render_document
 from evidence_changes import PREFIX, SourceBlocks, capture_claims, check_note, record_root
 from feature_coverage import collect_features, draft_gaps, undocumented_routes, verify_features
 from jsonout import dump_json
@@ -51,6 +51,46 @@ def save(output, source, plan, replace=()):
         return save_locked(output, source, docs, set(replace))
 
 
+def read_draft(folder):
+    """Documents from a folder of Markdown notes, with their reviewed lines in an optional claims.json."""
+    documents = {}
+    for path in sorted(folder.rglob("*.md")):
+        name = path.relative_to(folder).as_posix()
+        if not NOTE.fullmatch(name):
+            raise ValueError(f"Invalid note name: {name}")
+        text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+        kind = expected_template(name)
+        documents[name] = {"template": kind, "sections": draft_sections(kind, text, name)}
+    if not documents:
+        raise ValueError(f"No Markdown notes in the draft folder: {folder}")
+    claims = folder / "claims.json"
+    if claims.is_file():
+        reviewed = json.loads(claims.read_text(encoding="utf-8-sig"))
+        unknown = sorted(reviewed.keys() - documents.keys())
+        if unknown:
+            raise ValueError(f"claims.json names notes that are not in the draft: {', '.join(unknown)}")
+        for name, entries in reviewed.items():
+            documents[name]["claims"] = entries
+    return documents
+
+
+def planned_documents(args):
+    if getattr(args, "draft", None) is not None:
+        return read_draft(args.draft)
+    return json.loads(args.plan.read_text(encoding="utf-8-sig"))["documents"] if args.plan else {}
+
+
+def save_draft(output, source, folder, replace):
+    draft = folder.resolve()
+    if draft.is_relative_to(output):
+        raise ValueError("Keep the draft folder outside the output folder")
+    documents = read_draft(draft)
+    for name, doc in documents.items():
+        # An untouched generated note may be refreshed; a hand-edited one still needs --replace.
+        doc["previous"] = snapshot(note_path(output, name))[0]["revision"]
+    return save(output, source, {"documents": documents}, replace)
+
+
 def publish_new(staged, target):
     if os.name == "nt":
         os.rename(staged, target)  # Windows rename fails if the destination exists.
@@ -76,9 +116,10 @@ class NotePlan(NamedTuple):
     body: Optional[str]
     conflict: Optional[dict]
     payload: Optional[tuple]
+    problems: tuple = ()
 
 
-def plan_note(output, source, name, doc, replace, sources):
+def plan_note(output, source, name, doc, replace, sources, citations):
     path = note_path(output, name)
     state, old_body, prior = snapshot(path)
     if "template" in doc:
@@ -86,6 +127,9 @@ def plan_note(output, source, name, doc, replace, sources):
         if doc["template"] != expected:
             raise ValueError(f"Use the {expected} template for {name}")
     body = render_document(doc, old_body if state["state"] == "generated" else None).replace("\r\n", "\n")
+    problems = []
+    if body != old_body:
+        body, problems = citations.readable(body, old_body)
     if "template" in doc and name != "index.md":
         index = output / "index.md"
         if index not in file_links(body, path, output, source, portable=True):
@@ -104,7 +148,7 @@ def plan_note(output, source, name, doc, replace, sources):
         evidence = prior
     else:
         evidence = None
-    same_document =state["state"] == "generated" and not state.get("legacy") and body == old_body
+    same_document = state["state"] == "generated" and not state.get("legacy") and body == old_body
     if same_document and evidence == prior:
         return NotePlan(path, state, old_body, body, None, None)
     if state["revision"] != doc.get("previous") or (
@@ -115,7 +159,7 @@ def plan_note(output, source, name, doc, replace, sources):
     if state["state"] == "generated" and not state.get("legacy"):
         records[digest(old_body.encode())] = prior
     records[digest(data)] = evidence
-    return NotePlan(path, state, old_body, body, None, (None if same_document else data, records))
+    return NotePlan(path, state, old_body, body, None, (None if same_document else data, records), problems)
 
 
 def require_index_links(output, source, bodies, old_index):
@@ -176,9 +220,11 @@ def publish_notes(output, originals, payloads, ordered, written):
 def save_locked(output, source, docs, replace):
     originals, bodies, payloads, conflicts = {}, {}, {}, {}
     sources = SourceBlocks(source)
+    citations = Citations(source, output, sources)
+    problems = {}
     old_index = ""
     for name, doc in docs.items():
-        plan = plan_note(output, source, name, doc, replace, sources)
+        plan = plan_note(output, source, name, doc, replace, sources, citations)
         originals[plan.path] = plan.state
         if name == "index.md":
             old_index = plan.old_body
@@ -188,11 +234,12 @@ def save_locked(output, source, docs, replace):
             conflicts[name] = plan.conflict
         elif plan.payload is not None:
             payloads[plan.path] = plan.payload
+            if plan.payload[0] is not None:
+                problems[name] = plan.problems
     if conflicts:
         raise SaveError(conflicts=conflicts, written=[])
     require_index_links(output, source, bodies, old_index)
-    changed = {path.relative_to(output).as_posix(): bodies[path] for path, (data, _) in payloads.items() if data is not None}
-    require_citations(changed, source, output, sources)
+    require_citations(problems)
 
     index = output / "index.md"
     ordered = sorted(payloads, key=lambda path: (path == index, path))
@@ -245,6 +292,13 @@ def check(output, source, notes, discover=None):
                 pass
         result["undocumented_routes"] = undocumented_routes(source, discover, chr(10).join(texts))
     return result
+
+
+def hard_to_read(path):
+    try:
+        return dense_lines(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        return []
 
 
 BLOCKING_ISSUES = {"missing", "different_source_root", "invalid_record"}
@@ -328,9 +382,9 @@ def destination_paths(source, parent=None, *, now=None):
     return {"output": str(run), "run_dir": str(run), "started_at": started.isoformat(timespec="seconds")}
 
 
-def draft_text(args):
+def note_texts(args):
     """Everything the reader would see: the plan's notes over the notes already in the output folder."""
-    plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))["documents"] if args.plan else {}
+    plan = planned_documents(args)
     texts = [render_document(doc) for doc in plan.values()]
     if args.output is not None:
         output = args.output.absolute()
@@ -340,8 +394,8 @@ def draft_text(args):
         texts += [note_path(output, name).read_text(encoding="utf-8-sig")
                   for name in names if NOTE.fullmatch(name) and name not in plan]
     if not texts:
-        raise ValueError("No notes to compare. Pass --plan <draft.json> or an --output folder that holds notes")
-    return "\n".join(texts)
+        raise ValueError("No notes to compare. Pass --draft <folder>, --plan <draft.json> or an --output folder that holds notes")
+    return texts
 
 
 def feature_coverage(source, args):
@@ -356,15 +410,15 @@ def feature_coverage(source, args):
 def review_features(source, args):
     result, sources = collect_features(source, args)
     if args.review is None:
-        if args.output is None and args.plan is None:
+        if args.output is None and args.plan is None and args.draft is None:
             return result
         features = [item for item in result.pop("features") if not args.kind or item["kind"] in args.kind]
-        result["draft_gaps"] = draft_gaps(features, draft_text(args))
+        result["draft_gaps"] = draft_gaps(features, "\n".join(note_texts(args)))
         return result
     output = args.output.absolute()
     note_path(output, "index.md")
     output = output.resolve()
-    plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))["documents"] if args.plan else {}
+    plan = planned_documents(args)
     bodies = {}
 
     def read_note(name):
@@ -408,7 +462,9 @@ def main():
     inspect.add_argument("notes", nargs="+")
     write = actions.add_parser("save")
     write.add_argument("--root", required=True, type=Path)
-    write.add_argument("--plan", type=Path, help="UTF-8 JSON file (default: stdin)")
+    drafted = write.add_mutually_exclusive_group()
+    drafted.add_argument("--draft", type=Path, help="Folder of Markdown notes, with optional claims.json")
+    drafted.add_argument("--plan", type=Path, help="UTF-8 JSON file (default: stdin)")
     write.add_argument("--replace", action="append", default=[])
     check_cmd = actions.add_parser("check", help="Find tracked claims requiring review")
     check_cmd.add_argument("--root", required=True, type=Path)
@@ -425,8 +481,10 @@ def main():
     features_cmd.add_argument("--root", required=True, type=Path)
     features_cmd.add_argument("paths", nargs="+")
     features_cmd.add_argument("--review", type=Path, help="Source-reviewed JSON keyed by feature id")
-    features_cmd.add_argument("--plan", type=Path,
-                              help="Draft JSON to check before saving. Without --review, lists what the draft leaves out")
+    compared = features_cmd.add_mutually_exclusive_group()
+    compared.add_argument("--draft", type=Path, help="Draft folder to check before saving. "
+                                                     "Without --review, lists what the draft leaves out")
+    compared.add_argument("--plan", type=Path, help="The same for a JSON draft")
     features_cmd.add_argument("--kind", action="append", choices=["route", "form", "navigation", "action", "redirect"],
                               help="List only these kinds (repeatable). The review still covers every feature; "
                                    "summary.omitted_by_kind_filter counts the rest")
@@ -459,12 +517,16 @@ def main():
                 result = {name: snapshot(note_path(output, name))[0] for name in args.notes}
             elif args.action == "validate":
                 result = validate_delivery(output)
+                result["hard_to_read"] = {name: found for name in result["notes_checked"]
+                                          if (found := hard_to_read(note_path(output, name)))}
             elif args.action == "check":
                 result = check(output, args.root.resolve(), args.notes, args.discover)
                 if args.format == "github":
                     annotations(result, args.output, args.root, args.strict)
                 if args.strict:
                     result["strict_failures"] = strict_failures(result)
+            elif args.draft is not None:
+                result = save_draft(output, args.root.resolve(), args.draft, args.replace)
             else:
                 data = args.plan.read_bytes() if args.plan else sys.stdin.buffer.read()
                 result = save(output, args.root.resolve(), json.loads(data.decode("utf-8-sig")), args.replace)
