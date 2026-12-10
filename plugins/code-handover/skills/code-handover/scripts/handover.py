@@ -17,6 +17,7 @@ from evidence_changes import PREFIX, SourceBlocks, capture_claims, check_note, r
 from feature_coverage import collect_features, draft_gaps, undocumented_routes, verify_features
 from jsonout import dump_json
 from markdown_links import NOTE, file_links, note_path, validate_delivery, verified_links
+from reading_gaps import reading_gaps
 from note_state import MARKER, digest, recovery_records, save_record, snapshot
 
 
@@ -301,6 +302,7 @@ def hard_to_read(path):
         return []
 
 
+SAVED_GAPS = 5
 BLOCKING_ISSUES = {"missing", "different_source_root", "invalid_record"}
 
 
@@ -398,6 +400,25 @@ def note_texts(args):
     return texts
 
 
+def find_gaps(source, args, limit):
+    """What the notes leave unread, so it can be read before they are delivered."""
+    sources = SourceBlocks(source)
+    output = args.output.resolve() if args.output is not None else source / ".code-handover"
+    result = reading_gaps(note_texts(args), Citations(source, output, sources), sources, limit)
+    result["next"] = ("Open each row that sits on a flow in the notes, then add what it decides or name it under coverage. "
+                      "These are candidates: a row can be irrelevant.")
+    return result
+
+
+def saved_gaps(source, args):
+    """The same list after a save, so it is seen even by an author who skipped the command."""
+    try:
+        args.draft = args.plan = None
+        return find_gaps(source, args, SAVED_GAPS)
+    except (OSError, ValueError):
+        return None  # notes without citations, or an unreadable file; the save itself succeeded
+
+
 def feature_coverage(source, args):
     result = review_features(source, args)
     if args.kind and "features" in result:
@@ -477,6 +498,12 @@ def main():
     check_cmd.add_argument("--format", choices=["json", "github"], default="json",
                            help="github also prints workflow annotations before the JSON")
     check_cmd.add_argument("notes", nargs="*", help="Defaults to the index and its linked notes")
+    gaps_cmd = actions.add_parser("gaps", help="Find deciding code and operations that the notes leave unread")
+    gaps_cmd.add_argument("--root", required=True, type=Path)
+    gap_notes = gaps_cmd.add_mutually_exclusive_group()
+    gap_notes.add_argument("--draft", type=Path, help="Draft folder to check before saving")
+    gap_notes.add_argument("--plan", type=Path, help="The same for a JSON draft")
+    gaps_cmd.add_argument("--limit", type=int, default=10, help="Rows per list")
     features_cmd = actions.add_parser("features", help="Find registrations and check them against handover text")
     features_cmd.add_argument("--root", required=True, type=Path)
     features_cmd.add_argument("paths", nargs="+")
@@ -496,7 +523,7 @@ def main():
     elif args.action == "features":
         if args.review is not None and args.output is None:
             parser.error("features --review requires --output")
-    elif args.action == "example":
+    elif args.action in {"example", "gaps"}:
         pass
     elif args.output is None:
         parser.error("--output is required for inspect, save, validate and check")
@@ -507,6 +534,8 @@ def main():
             result = destination_paths(args.root.resolve(), args.parent)
         elif args.action == "features":
             result = feature_coverage(args.root.resolve(), args)
+        elif args.action == "gaps":
+            result = find_gaps(args.root.resolve(), args, args.limit)
         elif args.action == "example":
             result = plan_example()
         else:
@@ -530,6 +559,10 @@ def main():
             else:
                 data = args.plan.read_bytes() if args.plan else sys.stdin.buffer.read()
                 result = save(output, args.root.resolve(), json.loads(data.decode("utf-8-sig")), args.replace)
+            if args.action == "save" and any(name != "index.md" for name in result["written"]):
+                gaps = saved_gaps(args.root.resolve(), args)
+                if gaps is not None:
+                    result["gaps"] = gaps
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = error.report if isinstance(error, SaveError) else {"error": str(error)}
         status = 1
