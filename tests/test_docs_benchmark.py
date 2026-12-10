@@ -111,6 +111,19 @@ class DiscoverTests(WebOrdersHandover):
         entries = [item["entry"] for item in report["undocumented_routes"]["listed"]]
         self.assertEqual(entries, ["GET /api/orders", "GET /api/ord"], error)
 
+    def test_a_base_path_and_sub_paths_in_separate_cells_count_as_documented(self):
+        (self.source / "api").mkdir()
+        (self.source / "api/stock.py").write_text(
+            '@app.get("/api/stock/{id}/lots")\ndef lots(id): ...\n'
+            '@app.post("/api/stock/move")\ndef move(): ...\n'
+            '@app.post("/api/stock/audit")\ndef audit(): ...\n', encoding="utf-8")
+        note = self.out / "index.md"
+        note.write_text(note.read_text(encoding="utf-8") + "\n| Stock | `/api/stock` | `/{id}/lots`, `POST /move` |\n"
+                        "\n`/audit` is elsewhere.\n", encoding="utf-8")
+        _, report, error = self.check("--discover", "api")
+        entries = [item["entry"] for item in report["undocumented_routes"]["listed"]]
+        self.assertEqual(entries, ["POST /api/stock/audit"], error)
+
     def test_github_notices_point_at_the_file_in_the_repository_not_below_the_source_root(self):
         repo = self.source.parent
         (self.source / "api").mkdir()

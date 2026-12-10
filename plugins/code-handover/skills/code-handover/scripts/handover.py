@@ -11,9 +11,10 @@ import tempfile
 from typing import NamedTuple, Optional
 
 from probe import add_source_scope_flags
-from document_render import render_document
+from citations import require_citations
+from document_render import plan_example, render_document
 from evidence_changes import PREFIX, SourceBlocks, capture_claims, check_note, record_root
-from feature_coverage import collect_features, undocumented_routes, verify_features
+from feature_coverage import collect_features, draft_gaps, undocumented_routes, verify_features
 from jsonout import dump_json
 from markdown_links import NOTE, file_links, note_path, validate_delivery, verified_links
 from note_state import MARKER, digest, recovery_records, save_record, snapshot
@@ -190,6 +191,8 @@ def save_locked(output, source, docs, replace):
     if conflicts:
         raise SaveError(conflicts=conflicts, written=[])
     require_index_links(output, source, bodies, old_index)
+    changed = {path.relative_to(output).as_posix(): bodies[path] for path, (data, _) in payloads.items() if data is not None}
+    require_citations(changed, source, output, sources)
 
     index = output / "index.md"
     ordered = sorted(payloads, key=lambda path: (path == index, path))
@@ -325,9 +328,25 @@ def destination_paths(source, parent=None, *, now=None):
     return {"output": str(run), "run_dir": str(run), "started_at": started.isoformat(timespec="seconds")}
 
 
+def draft_text(args):
+    """Everything the reader would see: the plan's notes over the notes already in the output folder."""
+    plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))["documents"] if args.plan else {}
+    texts = [render_document(doc) for doc in plan.values()]
+    if args.output is not None:
+        output = args.output.absolute()
+        note_path(output, "index.md")
+        output = output.resolve()
+        names = [path.relative_to(output).as_posix() for path in sorted(output.rglob("*.md"))]
+        texts += [note_path(output, name).read_text(encoding="utf-8-sig")
+                  for name in names if NOTE.fullmatch(name) and name not in plan]
+    if not texts:
+        raise ValueError("No notes to compare. Pass --plan <draft.json> or an --output folder that holds notes")
+    return "\n".join(texts)
+
+
 def feature_coverage(source, args):
     result = review_features(source, args)
-    if args.kind:
+    if args.kind and "features" in result:
         kept = [feature for feature in result["features"] if feature["kind"] in args.kind]
         result["summary"]["omitted_by_kind_filter"] = len(result["features"]) - len(kept)
         result["features"] = kept
@@ -337,6 +356,10 @@ def feature_coverage(source, args):
 def review_features(source, args):
     result, sources = collect_features(source, args)
     if args.review is None:
+        if args.output is None and args.plan is None:
+            return result
+        features = [item for item in result.pop("features") if not args.kind or item["kind"] in args.kind]
+        result["draft_gaps"] = draft_gaps(features, draft_text(args))
         return result
     output = args.output.absolute()
     note_path(output, "index.md")
@@ -379,6 +402,7 @@ def main():
     locate.add_argument("--parent", type=Path, help="Parent directory or existing project handover folder")
     # Older callers used --snapshot to request what is now the default.
     locate.add_argument("--snapshot", action="store_true", help=argparse.SUPPRESS)
+    actions.add_parser("example", help="Print the save plan format: every template, its sections and the evidence fields")
     inspect = actions.add_parser("inspect")
     actions.add_parser("validate", help="Check links, headings, return navigation and images in a delivery")
     inspect.add_argument("notes", nargs="+")
@@ -401,7 +425,8 @@ def main():
     features_cmd.add_argument("--root", required=True, type=Path)
     features_cmd.add_argument("paths", nargs="+")
     features_cmd.add_argument("--review", type=Path, help="Source-reviewed JSON keyed by feature id")
-    features_cmd.add_argument("--plan", type=Path, help="Draft JSON to check before saving")
+    features_cmd.add_argument("--plan", type=Path,
+                              help="Draft JSON to check before saving. Without --review, lists what the draft leaves out")
     features_cmd.add_argument("--kind", action="append", choices=["route", "form", "navigation", "action", "redirect"],
                               help="List only these kinds (repeatable). The review still covers every feature; "
                                    "summary.omitted_by_kind_filter counts the rest")
@@ -413,8 +438,8 @@ def main():
     elif args.action == "features":
         if args.review is not None and args.output is None:
             parser.error("features --review requires --output")
-        if args.plan is not None and args.review is None:
-            parser.error("features --plan requires --review")
+    elif args.action == "example":
+        pass
     elif args.output is None:
         parser.error("--output is required for inspect, save, validate and check")
     try:
@@ -424,6 +449,8 @@ def main():
             result = destination_paths(args.root.resolve(), args.parent)
         elif args.action == "features":
             result = feature_coverage(args.root.resolve(), args)
+        elif args.action == "example":
+            result = plan_example()
         else:
             output = args.output.absolute()
             note_path(output, "index.md")

@@ -627,6 +627,66 @@ class FeatureCoverageTests(WorkspaceTestCase):
         self.assertEqual(checked["unverified_by_reason"], {"Not reviewed.": 40})
         self.assertEqual(checked["missing"], [])
 
+    def gaps(self, *flags):
+        exit_code, report, error = run_cli(WRITER, *flags[:-1], "features", "--root", str(self.source), ".", *flags[-1])
+        self.assertEqual(exit_code, 0, (report, error))
+        self.assertNotIn("features", report)
+        return report["draft_gaps"]
+
+    def sample_app(self):
+        self.put(self.source / "api/orders.py", '@app.get("/api/orders")\ndef a(): ...\n'
+                                                '@app.post("/api/orders/{id}/cancel")\ndef b(id): ...\n')
+        for page in ("cart", "stock"):
+            self.put(self.source / f"web/pages/{page}.vue", '<template><button @click="go()">x</button>'
+                                                            '<a href="/help?from=x">h</a></template>\n')
+
+    def test_a_draft_without_a_review_file_lists_what_it_leaves_out_grouped(self):
+        self.sample_app()
+        self.draft("`GET /api/orders` fills the cart screen.")
+        gaps = self.gaps(["--plan", str(self.plan)])
+        self.assertEqual(gaps["registrations"], {"api/orders.py": ["POST /api/orders/{id}/cancel"]})
+        self.assertEqual(gaps["links"], {"/help": "web/pages/cart.vue"})
+        self.assertEqual(gaps["screens_with_actions"], {"web/pages/stock.vue": 1})
+        self.assertEqual(gaps["total"], {"registrations": 1, "links": 1, "screens_with_actions": 1})
+        self.assertEqual(set(self.gaps(["--plan", str(self.plan), "--kind", "route"])["total"].items()),
+                         {("registrations", 1), ("links", 0), ("screens_with_actions", 0)})
+
+    def test_published_notes_are_compared_and_the_draft_replaces_the_note_it_rewrites(self):
+        self.sample_app()
+        self.put(self.output / "index.md", "# App\n\n`/help`, `POST /api/orders/{orderId}/cancel`\n")
+        self.put(self.output / "details/catalog.md", "# Old\n\n`/api/orders` in `web/pages/stock.vue` and cart\n")
+        self.assertEqual(self.gaps("--output", str(self.output), [])["total"],
+                         {"registrations": 0, "links": 0, "screens_with_actions": 0})
+        self.draft("Nothing.")
+        gaps = self.gaps("--output", str(self.output), ["--plan", str(self.plan)])
+        self.assertEqual(gaps["total"], {"registrations": 2, "links": 1, "screens_with_actions": 2})
+
+    def test_long_gap_lists_are_cut_but_counted_and_an_empty_comparison_is_refused(self):
+        for number in range(30):
+            self.put(self.source / f"api/r{number}.py", f'@app.get("/r{number}")\ndef a(): ...\n')
+        self.draft("Nothing.")
+        gaps = self.gaps(["--plan", str(self.plan)])
+        self.assertEqual((len(gaps["registrations"]), gaps["registrations_shown"], gaps["total"]["registrations"]),
+                         (25, 25, 30))
+        exit_code, report, _ = run_cli(WRITER, "--output", str(self.base / "none"), "features", "--root",
+                                       str(self.source), ".")
+        self.assertEqual(exit_code, 1)
+        self.assertIn("No notes to compare", report["error"])
+
+    def test_the_printed_plan_format_is_accepted_by_save(self):
+        _, example, _ = run_cli(WRITER, "example")
+        self.put(self.source / "src/App.java", "class App {}\n")
+        documents = {name.replace("<component>", "app").replace("<flow>", "start"): doc
+                     for name, doc in example["documents"].items()}
+        for doc in documents.values():
+            doc["claims"] = {"app": [{"path": "src/App.java", "line": 1, "text": "class App {}"}]}
+        documents["index.md"]["sections"]["navigation"] = " ".join(
+            f"[n]({name})" for name in documents if name != "index.md")
+        self.put(self.plan, json.dumps({"documents": documents}))
+        exit_code, report, error = run_cli(WRITER, "--output", str(self.output), "save", "--root", str(self.source),
+                                           "--plan", str(self.plan))
+        self.assertEqual((exit_code, len((report or {}).get("written", []))), (0, 4), (report, error))
+
     def test_kind_filter_trims_the_listing_but_not_the_review(self):
         relative = "web/pages/catalog.vue"
         self.put(self.source / relative, ACTIONS + '<a href="/offers">offers</a>\n')

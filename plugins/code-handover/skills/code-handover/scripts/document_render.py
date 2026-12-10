@@ -14,6 +14,23 @@ NARRATIVE = {"overview", "role", "outcome", "workflow", "boundaries", "data_flow
 FILE_TOKEN = re.compile(r"(?:[\w.-]+/)*[\w-]+\.[\w.-]+(?::\d+(?:[-–]\d+)?)?")
 
 
+def plan_example():
+    """The shape `save --plan` expects, so nobody has to reconstruct it from this code."""
+    names = {"index": "index.md", "architecture": "details/architecture.md",
+             "component": "details/<component>.md", "flow": "details/flows/<flow>.md"}
+    documents = {}
+    for kind, name in names.items():
+        template = Template((TEMPLATE_DIR / f"{kind}.md").read_text(encoding="utf-8"))
+        sections = [match["named"] for match in template.pattern.finditer(template.template)]
+        documents[name] = {"template": kind, "sections": dict.fromkeys(sections, "..."),
+                           "claims": {"<claim>": [{"path": "src/App.java", "line": 1, "text": "<the complete lines>"}]}}
+    return {"documents": documents, "rules": [
+        "Fill every section. Use ### for headings inside one.",
+        "claims is optional. text holds one or more complete source lines without a final newline.",
+        "Link every note from index.md. Cite source in the text as `path/from/root.ext:line`.",
+        "To update a note, add \"previous\": the revision that `inspect` reports."]}
+
+
 def render_document(doc, previous_body=None):
     if "template" not in doc:
         return doc["body"]

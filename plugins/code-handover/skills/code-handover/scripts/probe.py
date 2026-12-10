@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from risk_hints import KINDS, collect_risks
 from web_links import collect_links
 from source_lex import UnsupportedCommentFilter, uncomment_lines
 from unused_java import private_method_hints
@@ -292,6 +293,10 @@ def unused_java(root, args, result):
             candidates.append({"path": path.as_posix(), **candidate})
 
 
+def risks(root, args, result):
+    collect_risks(root, args, result, source_files, read_text, evidence)
+
+
 def excerpt(root, args, result):
     end = args.end if args.end is not None else args.start + 79
     if not args.start <= end < args.start + 200:
@@ -434,6 +439,12 @@ def main():
     unused_cmd.add_argument("paths", nargs="+")
     unused_cmd.add_argument("--max-files", type=positive, default=200)
     add_scope_flags(unused_cmd)
+    risks_cmd = commands.add_parser("risks", help="List candidate failure and operations traps to read in source")
+    risks_cmd.add_argument("paths", nargs="+")
+    risks_cmd.add_argument("--kind", action="append", choices=list(KINDS),
+                           help="Only this kind of candidate (repeatable); default is every kind")
+    risks_cmd.add_argument("--max-files", type=positive, default=3000)
+    add_scope_flags(risks_cmd)
     read_cmd = commands.add_parser("read", help="Return a numbered excerpt from one file")
     read_cmd.add_argument("path")
     read_cmd.add_argument("--start", type=positive, default=1)
@@ -461,7 +472,7 @@ def main():
     try:
         handlers = {
             "survey": survey, "feature-inventory": feature_inventory, "search": search, "read": excerpt, "verify": verify,
-            "web-trace": java_trace, "java-trace": java_trace, "web-links": web_links, "unused-java": unused_java,
+            "web-trace": java_trace, "java-trace": java_trace, "web-links": web_links, "unused-java": unused_java, "risks": risks,
         }
         handlers[args.action](args.root.resolve(), args, result)
     except (OSError, ValueError) as error:

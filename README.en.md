@@ -67,7 +67,21 @@ Invoke `/code-handover` (Claude Code) or `$code-handover` (Codex), or just ask. 
 - **Tool benchmark** (`benchmarks/score_web_orders.py`): 8 required connections found and 4 wrong conclusions avoided on a synthetic order-cancellation service.
 - **Document scoring** (`benchmarks/score_handover_docs.py`): scores any run's output with no model: delivery validation, whether each cited `path:line` exists, required facts and forbidden conclusions from an answer key. Use it to compare runs with and without the skill.
 - **Drift mutation test** (`benchmarks/drift_mutation.py`): edits each cited span in a scratch copy and checks that exactly the claims citing it are flagged, edits elsewhere stay silent, and inserted lines are reported as `moved`.
-- **Measured honestly**: on one 820-file public project, documents written with and without the skill were about equally accurate (38/40 vs 38/40 and 36/40). The skill's measurable benefit is stale-claim detection and fewer tool calls, not a better first draft.
+
+### With and without the skill
+
+One run each on a real Spring Boot and Nuxt service, same model:
+
+| | With skill | Without |
+|---|---:|---:|
+| Claims tracked against source changes | **97** | 0 |
+| Stale-claim detection over 155 edits to cited lines | **0 missed, 0 false alarms** | not available |
+| Handover questions answerable from the documents (out of 40) | 27.0 | 24.0 |
+| Of those, the core computation flow (out of 8) | 4.0 | **7.5** |
+| Accurate statements in a random sample of 30 | 28 | **30** |
+| Time / tool calls | 13.7 min / 142 | **8.4 min / 86** |
+
+**The skill did not win on first-draft accuracy or cost.** Its benefit is finding the claims to fix after the source changes. The weaknesses this comparison exposed have been addressed but not yet re-measured. Treat one or two runs per side as a trend; see the [full results and caveats](benchmarks/results.md) (Korean).
 
 ## Security
 

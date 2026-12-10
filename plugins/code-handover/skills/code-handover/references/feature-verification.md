@@ -2,6 +2,19 @@
 
 An entry file may register several paths or expose several actions. Check the actual entries and behaviors alongside the conventional file inventory. Use this after the user selects a whole-project handover at depth 2 or deeper.
 
+## Find what the draft leaves out
+
+Start here. It needs no review file and finishes in one run, whatever the size of the project.
+
+```text
+python handover.py features --root <source> web server --plan plan.json
+python handover.py --output <delivery> features --root <source> web server
+```
+
+The first form reads the draft, the second the delivered notes. `draft_gaps` groups the routes by source file, lists each unmentioned local link once, and counts the event handlers of every screen that no note names. `draft_gaps.total` gives the full counts when a list is cut. A base path and sub-paths written in one table row count as named. These are candidates: add the work that matters to the reader and name the rest in the coverage section.
+
+The gap list shows what is absent, not whether what is written is right. Use the item-by-item review below when the user asks for every function to be verified, or for a single workflow or screen. For a large project, say in the coverage section that this review was not done.
+
 ## Set the expected behavior from source
 
 Run the writer for the selected application and module paths. Apply the same scopes and exclusions in later checks.

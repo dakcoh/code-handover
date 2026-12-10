@@ -329,6 +329,8 @@ def verify_features(features, records, sources, get_note):
 PARAMETER = re.compile(r"\$?\{[^}/]*\}|<[^>/]*>|\[[^\]/]*\]|(?<=/):[A-Za-z_]\w*")
 DISCOVERED_KINDS = {"route", "form"}
 CANDIDATE_LIMIT = 50
+ROUTE_PART = re.compile(r"(?<![\w}/.~%-])/[\w{}~%./-]+")
+ROUTE_PARTS_LIMIT = 60
 
 
 def route_shape(text):
@@ -344,6 +346,59 @@ def mentions(shape, shaped_text):
     return re.search(start + re.escape(shape) + end, shaped_text) is not None
 
 
+class NoteRoutes:
+    """The paths a set of notes names, including a base and a sub-path written in separate cells of one line."""
+
+    def __init__(self, text):
+        self.shaped = route_shape(text)
+        self.joined = set()
+        for line in self.shaped.splitlines():
+            parts = list(dict.fromkeys(part.rstrip("/.") for part in ROUTE_PART.findall(line)))[:ROUTE_PARTS_LIMIT]
+            self.joined.update(base + part for i, base in enumerate(parts) for part in parts[i + 1:])
+
+    def name(self, target):
+        shape = route_shape(target)
+        return shape in self.joined or mentions(shape, self.shaped)
+
+
+def screen_named(path, text):
+    """True when a note names this file, or the screen it holds."""
+    parts = path.split("/")
+    stem = parts[-1].split(".")[0]
+    if stem in {"index", "default"} or not stem.isidentifier():
+        stem = "/".join([*parts[-2:-1], stem])
+    return path in text or re.search(rf"(?<![\w/-]){re.escape(stem)}(?![\w-])", text) is not None
+
+
+def draft_gaps(features, note_text):
+    """Registrations the draft does not name, grouped so that hundreds of them can be read at a glance.
+
+    Candidates only. A screen counts as named when its file or name appears, whatever is said about it.
+    """
+    routes = NoteRoutes(note_text)
+    entries, links, screens = {}, {}, Counter()
+    for feature in features:
+        if feature["kind"] == "action":
+            if not screen_named(feature["path"], note_text):
+                screens[feature["path"]] += 1
+            continue
+        target = re.split(r"[?#]", feature["entry"].split(" ", 1)[-1])[0]
+        if not target.startswith("/") or routes.name(target):
+            continue
+        if feature["kind"] == "navigation":
+            links.setdefault(target, feature["path"])
+        else:
+            entries.setdefault(feature["path"], []).append(feature["entry"])
+    report = {"registrations": entries, "links": links, "screens_with_actions": dict(screens.most_common())}
+    report["total"] = {"registrations": sum(map(len, entries.values())), "links": len(links),
+                       "screens_with_actions": len(screens)}
+    for key in ("registrations", "links", "screens_with_actions"):
+        if len(report[key]) > LISTED_LIMIT:
+            report[key] = dict(list(report[key].items())[:LISTED_LIMIT])
+            report[f"{key}_shown"] = LISTED_LIMIT
+    return report
+
+
 def undocumented_routes(root, paths, note_text):
     """Registered routes and forms whose path appears in none of the given notes.
 
@@ -355,12 +410,12 @@ def undocumented_routes(root, paths, note_text):
     scope = Scope()
     scope.paths, scope.name, scope.exclude = list(paths), [], []
     result, _ = collect_features(root, scope)
-    shaped = route_shape(note_text)
+    routes = NoteRoutes(note_text)
     found = []
     for feature in result["features"]:
         if feature["kind"] not in DISCOVERED_KINDS:
             continue
         target = feature["entry"].split(" ", 1)[-1]
-        if target.startswith("/") and not mentions(route_shape(target), shaped):
+        if target.startswith("/") and not routes.name(target):
             found.append({"path": feature["path"], "line": feature["line"], "entry": feature["entry"]})
     return {"total": len(found), "listed": found[:CANDIDATE_LIMIT], "scanned": len(result["features"])}
