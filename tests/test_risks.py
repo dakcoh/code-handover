@@ -159,6 +159,39 @@ class RiskTests(WorkspaceTestCase):
         keys = {row["key"] for row in self.rows("unread_setting")}
         self.assertEqual(keys, {"shop.checkout.legacy-window-hours", "shop.cache.ranking-ttl"})
 
+    def test_a_setting_written_under_another_prefix_than_the_code_reads_is_listed(self):
+        make_files(self.root, ["src/main/resources/application.yml"], (
+            "shop:\n  checkout:\n    retry-limit: 3\nold:\n  checkout:\n    retryLimit: 9\n").encode())
+        row, = self.rows("unread_setting")
+        self.assertEqual((row["key"], row["line"]), ("old.checkout.retryLimit", 6))
+        self.assertIn("code reads shop.checkout.retry-limit", row["detail"])
+
+    def module(self, name, build):
+        make_files(self.root, [f"{name}/src/main/resources/application.yml"],
+                   b"shop:\n  checkout:\n    retry-limit: 3\n")
+        make_files(self.root, [f"{name}/build.gradle"], build.encode())
+
+    def shadowed(self):
+        return [row for row in self.rows("unread_setting") if row["detail"].startswith("whole file")]
+
+    def test_a_library_config_hidden_by_the_application_is_listed(self):
+        self.module("common", "")
+        self.module("api", "implementation project(':common')")
+        row, = self.shadowed()
+        self.assertEqual(row["path"], "common/src/main/resources/application.yml")
+        self.assertIn("api depend on this module", row["detail"])
+        self.assertIn("whole file is ignored", row["text"])
+        self.assertEqual(self.rows("unread_setting")[0], row)
+
+    def test_separate_applications_and_imported_configs_are_not_listed_as_hidden(self):
+        self.module("common", "")
+        self.module("api", "")
+        self.assertEqual(self.shadowed(), [])
+        self.module("api", "implementation project(':common')")
+        make_files(self.root, ["api/src/main/resources/application-extra.yml"],
+                   b"spring:\n  config:\n    import: classpath:shared.yml\n")
+        self.assertEqual(self.shadowed(), [])
+
     def test_cache_lifetimes_and_retirement_notes(self):
         cache = {(row["path"].rsplit("/", 1)[-1], row["line"]) for row in self.rows("cache_lifetime")}
         self.assertEqual(cache, {("application.yml", 6), ("Checkout.java", 7)})

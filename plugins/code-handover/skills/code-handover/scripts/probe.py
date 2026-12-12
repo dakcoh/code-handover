@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from code_view import code_view
 from risk_hints import KINDS, collect_risks
 from web_links import collect_links
 from source_lex import UnsupportedCommentFilter, uncomment_lines
@@ -445,6 +446,13 @@ def main():
                            help="Only this kind of candidate (repeatable); default is every kind")
     risks_cmd.add_argument("--max-files", type=positive, default=3000)
     add_scope_flags(risks_cmd)
+    code_cmd = commands.add_parser("code", help="Print many files at once as compact numbered text, one page per call")
+    code_cmd.add_argument("paths", nargs="+", help="Files, folders, globs or path:start-end ranges")
+    code_cmd.add_argument("--page", type=positive, default=1)
+    code_cmd.add_argument("--chars", type=positive, default=26000, help="Longest page (default 26000)")
+    code_cmd.add_argument("--tests", action="store_true", help="Keep test files found in folders and globs")
+    code_cmd.add_argument("--comments", action="store_true", help="Keep comments, imports and boilerplate annotations")
+    add_source_scope_flags(code_cmd)
     read_cmd = commands.add_parser("read", help="Return a numbered excerpt from one file")
     read_cmd.add_argument("path")
     read_cmd.add_argument("--start", type=positive, default=1)
@@ -459,6 +467,15 @@ def main():
     args = parser.parse_args()
     if not args.root.is_dir():
         parser.error("--root must be an existing directory")
+
+    if args.action == "code":
+        sys.stdout.reconfigure(encoding="utf-8")
+        try:
+            print(code_view(args.root.resolve(), args, read_text))
+        except (OSError, ValueError) as error:
+            print(f"error: {error}")
+            return 1
+        return 0
 
     result = {
         "action": args.action,

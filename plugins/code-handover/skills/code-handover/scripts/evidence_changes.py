@@ -119,6 +119,63 @@ def capture_claims(claims, sources, note=None):
     return {**source, "claims": captured}
 
 
+def reviewed_claims(record):
+    """The claims someone listed on purpose, without those taken from citations in the text."""
+    cited = record.get("cited") if isinstance(record.get("cited"), list) else []
+    return {name: spans for name, spans in record["claims"].items() if name not in cited}
+
+
+def cited_span(sources, path, first, last):
+    lines = sources.read(path)
+    numbers = [number for number in range(first, last + 1)
+               if lines is not None and 0 < number <= len(lines) and lines[number - 1].strip()]
+    if not numbers:
+        return None
+    start, end = numbers[0], numbers[-1]
+    return sources.capture({"path": path, "line": start, "text": "\n".join(lines[start - 1:end])})
+
+
+def add_cited(record, statements, sources, note, before=None):
+    """Track the lines a note cites, next to its reviewed claims.
+
+    A statement that still reads the same keeps its earlier fingerprints. Taking new ones on every save would mark a
+    stale statement as current without anyone rereading the source.
+    """
+    claims = dict(record["claims"]) if record else {}
+    covered = [span for spans in claims.values() for span in spans]
+    cited = []
+    for statement, ranges in statements.items():
+        name = statement if statement not in claims else f"{statement} (citation)"
+        earlier = before["claims"].get(name, []) if before else []
+        spans = []
+        for path, first, last in dict.fromkeys(ranges):
+            def within(span):
+                return span["path"] == path and first <= span["line"] and span["line"] + span["length"] - 1 <= last
+
+            if any(span["path"] == path and span["line"] <= first and last < span["line"] + span["length"]
+                   for span in covered):
+                continue
+            span = next(filter(within, earlier), None) or cited_span(sources, path, first, last)
+            if span is not None:
+                spans.append(span)
+        if spans:
+            claims[name] = spans
+            cited.append(name)
+    if not claims:
+        return None
+    return {**source_ref(sources.root, note), "claims": claims, **({"cited": cited} if cited else {})}
+
+
+def cleared_warnings(before, after, sources):
+    """Stale citations whose sentence was reworded or removed, so that saving the note stops warning about them."""
+    kept = after["claims"] if after else {}
+    cited = [name for name in before["claims"] if name not in reviewed_claims(before) and name not in kept]
+    observations = observe(before, sources) if cited else {}
+    return [{"claim": name, "path": span["path"], "line": span["line"], "status": observations[span_key(span)]["status"]}
+            for name in cited for span in before["claims"][name]
+            if observations[span_key(span)]["status"] not in {"unchanged", "moved"}]
+
+
 def valid_record(record):
     """A committed record is untrusted input: reject anything that is not the shape `save` writes."""
     if not isinstance(record, dict) or not isinstance(record.get("claims"), dict):

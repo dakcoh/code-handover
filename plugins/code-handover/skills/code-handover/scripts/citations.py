@@ -13,8 +13,10 @@ from markdown_links import CODE
 from source_scope import source_files
 
 
-CITATION = re.compile(r"\x60([^\x60\s:*<>|\"\\]+\.[A-Za-z]\w{0,9}):(\d+(?:[-–,]\d+)*)(\s[^\x60\n]*)?\x60")
-ONE = r"\x60([^\x60\s:]+\.[A-Za-z]\w*):([\d,–-]+)\x60"
+# Files a project names without an extension; any other word before a colon may be a host and port.
+NO_EXTENSION = r"(?:[^\x60\s:*<>|\"\\]*/)?(?:Dockerfile|Containerfile|Makefile|Jenkinsfile|Procfile|Gemfile|Rakefile|Caddyfile|mvnw|gradlew)"
+CITATION = re.compile(r"\x60([^\x60\s:*<>|\"\\]+\.[A-Za-z]\w{0,9}|" + NO_EXTENSION + r"):(\d+(?:[-–,]\d+)*)(\s[^\x60\n]*)?\x60")
+ONE = r"\x60([^\x60\s:]+\.[A-Za-z]\w*|" + NO_EXTENSION + r"):([\d,–-]+)\x60"
 SHORT = re.compile(ONE)
 RUN = re.compile(rf"{ONE}(?:[ \t]*[,·][ \t]*{ONE})+")
 GROUP = re.compile(rf"[ \t]*\({ONE}(?:[ \t]*[,·][ \t]*{ONE})*\)")
@@ -73,20 +75,37 @@ class Citations:
             if found:
                 shown = ", ".join(found[:LISTED_CHOICES]) + (", ..." if len(found) > LISTED_CHOICES else "")
                 return None, f"{cited} fits {len(found)} files; write one of {shown}"
+        namesakes = [name for name in self.files() if "/" in tail and ends_with(name, tail.rsplit("/", 1)[-1])]
+        if namesakes:
+            shown = ", ".join(namesakes[:LISTED_CHOICES]) + (", ..." if len(namesakes) > LISTED_CHOICES else "")
+            return None, f"{cited} is not in the source; the file of that name is {shown}"
         return None, None  # another repository, or a file that is not part of the source
 
+    def unmatched(self, text):
+        """Citations that name no file in the source, so nothing tracks them."""
+        hints = listed_files(text)
+        return list(dict.fromkeys(match[1] for match in CITATION.finditer(CODE.sub(
+            lambda found: "" if found["fence"] else found[0], text)) if self.resolve(match[1], hints) == (None, None)))
+
     def short_names(self, paths):
-        """The shortest ending of each path that names only that file in this note."""
-        names = {}
+        """The shortest form of each path that names only that file in the source."""
+        names, known = {}, set(paths) | set(self.files())
         for path in paths:
             parts = path.split("/")
             size = 2 if parts[-1].split(".")[0].lower() in COMMON_STEMS or parts[-1].startswith("[") else 1
             while size < len(parts):
                 name = "/".join(parts[-size:])
-                shared = any(other != path and ends_with(other, name) for other in paths)
+                shared = any(other != path and ends_with(other, name) for other in known)
                 if not shared and not (self.root / name).is_file():
                     break
                 size += 1
+            else:
+                # Every module has this file, so the module is what tells them apart.
+                head, tail = parts[0] + "/", "/" + parts[-1]
+                if len(parts) > 3 and not any(other != path and other.startswith(head) and other.endswith(tail)
+                                              for other in known):
+                    names[path] = f"{parts[0]}/…/{parts[-1]}"
+                    continue
             names[path] = "/".join(parts[-size:])
         return names
 
@@ -130,6 +149,29 @@ class Citations:
                 place = match.end()
         text = "".join(pieces) + gather_citations(text[place:])
         return add_list(text, [path for path, name in names.items() if name != path]), list(problems)
+
+
+    def statements(self, body, known=()):
+        """The lines of a published note that cite source, mapped to the (path, first, last) ranges they cite."""
+        hints, found = list(dict.fromkeys([*listed_files(body), *known])), {}
+        text = CODE.sub(lambda match: "" if match["fence"] else match[0], LIST.sub("\n\n", body))
+        heading = ""
+        for line in text.split("\n"):
+            if re.match(r"#{1,6} ", line):
+                heading = CITATION.sub("", line).strip("# ")
+            ranges = []
+            for match in CITATION.finditer(line):
+                path, _ = self.resolve(match[1], hints)
+                for part in match[2].split(",") if path is not None else ():
+                    ends = [int(number) for number in re.findall(r"\d+", part)]
+                    ranges.append((path, ends[0], ends[-1]))
+            if ranges:
+                prose = re.sub(r"\s*\(\s*(?:[,·]\s*)*\)", "", CITATION.sub("", line))
+                name = " ".join(prose.split()).strip("|-*#,· ")
+                if not re.sub(r"근거|출처|evidence|source|[\W_\d]", "", name, flags=re.I):
+                    name = heading or line.strip()  # a line of nothing but citations supports its section
+                found.setdefault(name, []).extend(ranges)
+        return found
 
 
 def one_per_file(text):

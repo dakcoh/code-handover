@@ -1,53 +1,34 @@
+# Choosing scope and following code
 
-# Full procedure
+What `SKILL.md` leaves out about scope and tracing. How to write and save is in [workflow](workflow.md), what counts as proof in [evidence](evidence.md).
 
-The detailed rules behind the short procedure in `SKILL.md`. Read the section you need; follow the short procedure first.
+## Scope
 
-Use the repository's vocabulary and the user's language. Give the next developer a place to start reading, a business outcome they can verify, and the first unresolved question.
+- **Open-ended request.** Map the whole repository first: build and package declarations by directory, then representative entry points of every sibling project. Show the component map, the business candidates and what is unexplored, offer the choices in `SKILL.md`, ask once and end the turn. No detailed reads and no files before the answer, even when the destination is known.
+- **A choice already made.** An architecture overview, a named domain, a named screen or flow, “모두 중분류까지”, or an explicit whole-project request settles the scope. An architecture overview needs only the index.
+- **Depth.** 1 names each business responsibility. 2 (the default) adds features with representative evidence. 3 adds triggers, conditions and data changes.
+- **Whole project.** Cover every confirmed application and job and what each exposes, including access restrictions and actions in the shared shell. A folder without a manifest can still own a user-facing workflow. Keep the reason for anything excluded.
 
-## Start with the user's choices
+For unused code follow the [usage guide](unused.md). For a readiness audit use the audit skill when available.
 
-Use the specified source root, or the workspace root when the target is unambiguous. For file output, resolve the destination before inspecting source. If omitted, suggest a dated run under `docs/<project>_code-handover/` and wait for the answer. Use the [project directory rules](workflow.md#choose-a-document-directory) to create a dated run under the agreed folder. Reuse an explicitly chosen existing document directory for a refresh. An exact document path or chat-only request settles the choice: pass an exact folder as `--output` as it is and skip `destination`, which only suggests a new dated run under a parent folder.
+## Where to look by kind of project
 
-Use local files as the analysis basis. Inspect Git metadata only with user approval. If approved, record the checked-out commit and relevant local changes when ascertainable. Otherwise use `분석 시점의 로컬 파일 기준 · Git 미확인`.
+| Project | Start from | Watch for |
+|---|---|---|
+| Java, Spring, JSP, MyBatis | [Java guide](java.md) | The same key, profile or bean defined twice |
+| Static or legacy site | Page entries, form actions, event handlers (`web-trace`) | Browser storage that stands in for a server |
+| React or other frontend | Screens and their requests (`web-links`) | Build tooling is not a running server |
+| Node.js API or BFF | Start script, then route registration and handler | The browser and the server can be deployed separately |
+| Nuxt and other SSR | `web-links --trace-routes` with the caller, client, app config and server files | Browser and server requests can take different routes |
+| Jobs and events | Schedule or subscription registrations, and the table or setting that switches them on | A job that exists in code and never runs |
 
-When the user specifically asks about unused code, follow the [usage investigation guide](unused.md) in the selected scope. For a handover-readiness audit use the audit skill when available.
+Distinguish three things that are easy to mix: a declared dependency and one this path uses, a build default and the deployed value, a test that was read and a result that was observed.
 
-## Choose the breadth of the first read
+## Following a flow
 
-- **Open-ended handover.** Start with a repository-wide component map. Group build and package declarations by their directory, then check representative declarations and entry points across sibling projects. Identify executable apps, jobs and shared modules before choosing a business flow. Show the component map in chat alongside the business candidates and the areas still unexplored. Offer all domains to depth 2, selected domains to depth 3, or a single workflow. Ask once and end the turn. Detailed source reads and all file output wait for the user's choice, even when the destination is known. Reuse this survey after the reply.
-- **Explicit selection.** An architecture overview, “모두 중분류까지”, a named domain, or a concrete flow already establishes a scope. Start there. An architecture overview covers the source-defined structure and entry points in the index. For domains, depth 1 covers business responsibilities, depth 2 adds features and representative evidence, and depth 3 adds triggers, conditions and data changes. Default a named domain to depth 2. For a flow, follow the question to the requested outcome or the last verified handoff.
+1. From the entry point to the handler and its calls, follow the identifier or payload through the branches: what is read, which condition changes the result, what is written and in what order.
+2. For an event, connect the publisher, its identity and payload to the subscriber. For external code, end at the observed call and name the missing evidence.
+3. For “this job makes that data”, search for every caller of the code that writes it, and check that the job is switched on.
+4. If a read limit, a skipped file or an unfamiliar stack leaves a material claim open, read that place instead of guessing. Expand into another domain only far enough to explain the handoff.
 
-An explicit whole-project handover, with a destination or chat output settled, is a scope selection. Default to depth 2. Cover each confirmed execution unit and the functions it exposes. Use [the feature inventory workflow](workflow.md#verify-whole-project-coverage) to reconcile navigation, screens, embedded actions and non-UI registrations. Confirm material conditions and outcomes in source before writing. For file output, use [feature verification](feature-verification.md) on the draft and delivery. Add representative deep flows where the evidence supports them. Apply a requested depth or more specific deliverable first.
-
-## Collect source evidence
-
-Reconcile the survey's complete top-level directory list against component candidates. For each major sibling, verify whether it is an application/job, shared module, supporting material, or still unclassified. Descend into workspace/grouping directories when several apps live below one parent. Keep a reason for anything excluded. A manifestless folder may own a user-facing workflow.
-
-Summarize the applicable stack per component in the index. Use the [technology and version evidence rules](document-standard.md#기술과-버전의-근거) for build tools, runtimes, frameworks and persistence. Keep the broad survey path-only until scope selection; for a narrow request limit version discovery to participating components.
-
-Infer the stack from code. For a static or legacy site, start with page entry points, form actions, event handlers and the data they use. Use `web-trace` for script bindings, requests and browser storage hints. For React and other frontend apps, distinguish build tooling from a running server. Use `web-links` on selected React and Node files when the selected workflow uses a server. Follow actual requests to their last observable boundary. For Nuxt, use `web-links --trace-routes` with the selected caller, injected client, app config and server candidates. Report browser and SSR separately when their routes differ. Distinguish build defaults, declared environment and observed deployment.
-
-Follow the [evidence rules](evidence.md) for both commented and uncommented code. Treat comments, documentation and descriptive annotations such as OpenAPI tags as navigation leads. Support feature existence with a current registration or binding, and behavior with the implementation. If a comment and implementation disagree, cite the conflict when it changes the handover and qualify what the current source proves.
-
-Use the [Python probe](probe.md) when available. Run a path-only survey for an open-ended request and read only representative declarations and registrations before the scope choice. After selection, search scoped literals and read numbered excerpts. Follow concrete anchors from one verified component to the next and use the probe's coverage in the handover. If an available local symbol or graph tool already covers the selected repository, use it to locate definitions and references within scope. Confirm the actual registration or call in source. Before finalizing a detailed note, use the probe's `verify` command for material file-and-line anchors that no tracked claim covers. Reopen moved or ambiguous anchors before carrying forward an existing conclusion.
-
-For a Java target, read the [Java handover guide](java.md). After scope selection, run the probe's `web-trace` (alias `java-trace`) over the selected files or feature directories to locate template actions, client requests, Java annotations, mapper statements and ORM evidence. For a web flow, use `web-links` on explicit feature paths to compare HTTP, typed Java calls and MyBatis keys. Distinguish browser, Node build tooling, a running Node BFF and Java. Verify proxy mounts, base URLs, DI profiles and the business identifier before presenting any pair as a handoff. Include a job or listener when it participates in the selected web workflow. Inspect both ends of a possible connection before citing it. Use its Java candidate groups to find the selected entry point and follow wiring across Java, JSP, XML and SQL when those files participate in the flow.
-
-## Map structure and trace the selected work
-
-After scope selection, accuracy takes priority over elapsed time. If a sampled list, read limit, skipped file or unfamiliar stack leaves a material claim open, follow the deciding declaration or call with a narrower read. Apply the [evidence rules](evidence.md) before finalizing the stack table and representative workflows. `save` compares the complete lines of every tracked claim with the source. Use `verify --strict` for decisive versions and branch conditions you cite without tracking them. When local evidence ends, state the concrete open question and its impact on the handover.
-
-Treat a named screen handover as a concrete workflow. For a workflow or depth 3 note, lead with what a user can do, under which conditions, and what they see when it fails. If the outcome depends on a constant, helper, query or setting, follow its definition and attach both the use and the deciding definition to the same claim. Stop at the first unavailable dependency and name it. See the [evidence guide](evidence.md) for deciding which branches matter.
-
-1. Use manifests and module/build registration to identify execution units, entry points and dependencies within scope. Cite the declaration, import, wiring or call that connects two components. Distinguish a declared dependency from a dependency actually used on this path. Group by business responsibility. Record shared infrastructure once and refer to it where relevant. Mark uncertain boundaries as candidates.
-   For a repository-wide handover, account for each confirmed application or job in the index. At depth 2 and above, document each feature group under its owning component, including access restrictions and shared shell actions. Reconcile discovered entry points before delivery. An explicitly selected workflow may use a brief component map and trace the involved components in depth.
-2. For a detailed behavior or flow, follow the route, screen action, job or subscription to its handler and actual calls. Track the identifier or payload through the relevant branches. Explain what is read, which condition changes the outcome, what is written and in what order. Use model definitions, queries, schema or mapping evidence for field and storage claims. When only an interface is available, record its invoked method and the missing binding.
-3. For events, connect the publisher, event identity and payload to the subscriber registration and handler when available. For external code or runtime-only routing, end at the observed call or publication and name the missing evidence. Support claims about retries, transaction boundaries or downstream completion with the implementation or configuration that establishes them.
-4. Keep searches scoped to the question. Exclude dependency caches and generated artifacts from source discovery. If the destination is inside the source tree, skip the generated notes there. Reuse prior reads and expand into another domain only far enough to explain the handoff. Record filenames listed, bodies searched, files opened and why the scope expanded. Report counts, bytes or actual input tokens only when measured. Distinguish test code read from execution results observed.
-
-## Deliver
-
-Lead with the business answer and how system components work together. Use the [handover document standard](document-standard.md) for the index, architecture, component notes and diagrams. Cite source-relative paths and symbols as text. Use clickable links for documents and images within the output folder. In chat-only mode return findings and coverage there. For file output, use the writer's fixed templates with the [save and refresh workflow](workflow.md). On a refresh, check the selected notes and diagrams against current evidence, reopen affected behaviors, then save the merged index and selected notes together.
-
-Before delivery, read the first page as the incoming developer: can you name the service's user, find one business result, its owner and the first document to open? Run the writer's `validate` command against the published folder and compare each diagram with the source.
+Ignore dependency caches, build output and this handover's own notes. Report counts or tokens only when measured.

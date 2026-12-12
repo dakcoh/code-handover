@@ -6,22 +6,34 @@ author stopped. Every row is a place to read, not a conclusion.
 """
 
 from collections import defaultdict
+import io
+from pathlib import Path
 import re
+import tokenize
+from types import SimpleNamespace
 
 from citations import CITATION, Citations, listed_files
+from claim_check import unbacked_claims
+from decision_rules import uncited_rules
+from number_check import doubtful_numbers
 from path_roles import is_test_path
-from risk_hints import BRACE_SUFFIXES, CODE_SUFFIXES, views
+from risk_hints import BRACE_SUFFIXES, CODE_SUFFIXES, collect_risks, views
 from source_lex import MARKUP_COMMENT, blank, uncomment_lines
 
 
 READ_SUFFIXES = CODE_SUFFIXES | {".xml"}
 OPERATIONS_SUFFIXES = READ_SUFFIXES | {".yml", ".yaml", ".sh", ".ps1", ".sql", ".properties", ".toml"}
 NEAR = 8
+WIDEST = 120
 GROUP_GAP = 6
 UNREAD_WEIGHT = 6
 SKIMMED_WEIGHT = 12
 SHARED_STEM = 3
 OPERATIONS_LIMIT = 5
+RULE_FILES = 30
+SETTINGS_LIMIT = 5
+NUMBERS_LIMIT = 15
+BLOCKING = ("settings", "unread", "rules", "unbacked")
 
 ARITHMETIC = re.compile(r"[\w)\]]\s*[*/%]\s*[\w(]|[\w)\]]\s[+-]\s[\w(]|\bMath\.\w+\(")
 CONSTANT = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\s*=\s*-?\d|(?<![\w.])\d*\.\d+[dfDF]?\b(?!\.)")
@@ -54,6 +66,10 @@ OPERATIONS_PLACES = {
 }
 
 
+# Screens' drawing and number formats decide nothing a successor has to know.
+DISPLAY = re.compile(r"(?i)formatter|svg|icon|skeleton")
+
+
 def cited_lines(texts, citations):
     """Every source file the notes cite, with the cited lines."""
     found = defaultdict(set)
@@ -64,8 +80,35 @@ def cited_lines(texts, citations):
             if path is not None:
                 for part in match[2].split(","):
                     ends = [int(number) for number in re.findall(r"\d+", part)]
-                    found[path].update((ends[0], ends[-1]))
+                    found[path].update(range(ends[0], min(ends[-1], ends[0] + WIDEST) + 1))
     return found
+
+
+def python_views(lines):
+    """Python without comments and docstrings, with and without its other strings."""
+    kept, bare = [list(line) for line in lines], [list(line) for line in lines]
+
+    def erase(view, start, end):
+        for row in range(start[0], end[0] + 1):
+            first = start[1] if row == start[0] else 0
+            last = end[1] if row == end[0] else len(view[row - 1])
+            view[row - 1][first:last] = " " * (last - first)
+
+    statement = True
+    try:
+        for token in tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline):
+            name = tokenize.tok_name[token.type]
+            if name == "COMMENT":
+                erase(kept, token.start, token.end)
+                erase(bare, token.start, token.end)
+            elif name in {"STRING", "FSTRING_MIDDLE"}:
+                erase(bare, token.start, token.end)
+                if name == "STRING" and statement:
+                    erase(kept, token.start, token.end)
+            statement = name in {"NEWLINE", "NL", "INDENT", "DEDENT", "ENCODING"} or (statement and name == "COMMENT")
+    except (tokenize.TokenError, SyntaxError, IndexError):
+        pass  # another Python version: what was read so far is still usable
+    return ["".join(line) for line in kept], ["".join(line) for line in bare]
 
 
 def code_views(path, lines):
@@ -77,7 +120,9 @@ def code_views(path, lines):
         lines = MARKUP_COMMENT.sub(lambda match: blank(match[0]), "\n".join(lines)).split("\n")
     elif suffix == ".sql":
         lines = uncomment_lines(path, lines)
-    elif suffix in {".py", ".yml", ".yaml", ".sh", ".rb", ".ps1", ".toml", ".properties"}:
+    elif suffix == ".py":
+        return python_views(lines)
+    elif suffix in {".yml", ".yaml", ".sh", ".rb", ".ps1", ".toml", ".properties"}:
         lines = [re.sub(r"(?:^|\s)#.*$", "", line) for line in lines]
     return lines, lines
 
@@ -120,11 +165,8 @@ def names_used(source):
     return names, imported
 
 
-def reading_gaps(texts, citations, sources, limit):
-    """``texts`` are rendered notes. Returns rows worth opening before the notes are delivered."""
-    cited = cited_lines(texts, citations)
-    if not cited:
-        raise ValueError("No source citations in the notes; cite the code they describe first")
+def project_code(citations, sources):
+    """Comment-free code by path, and the files that may hold operations."""
     code, operations = {}, []
     for name in citations.files():
         path = citations.root.joinpath(name)
@@ -142,9 +184,77 @@ def reading_gaps(texts, citations, sources, limit):
             operations.append((name, source))
         if path.suffix.lower() in READ_SUFFIXES:
             code[name] = source, structure
+    return code, operations
+
+
+def reading_list(citations, sources, limit):
+    """What to read before there is a note: the rules and settings an author otherwise meets too late."""
+    code, _ = project_code(citations, sources)
+    rules = uncited_rules({}, code, RULE_FILES)
+    return {"rules": rules[:limit], "rules_total": len(rules), "settings": setting_gaps({}, citations, sources)}
+
+
+def reading_gaps(texts, citations, sources, limit):
+    """``texts`` are rendered notes. Returns rows worth opening before the notes are delivered."""
+    broken = list(dict.fromkeys(problem for text in texts for problem in citations.readable(text)[1]))
+    cited = cited_lines(texts, citations)
+    if not cited:
+        raise ValueError("No source citations in the notes; cite the code they describe first")
+    code, operations = project_code(citations, sources)
     written = "\n".join(texts)
-    return {"cited_files": len(cited), **code_gaps(cited, code, written, limit),
+    rules = uncited_rules(cited, code, RULE_FILES)
+    doubtful = doubtful_numbers(texts, citations, sources)
+    unmatched = list(dict.fromkeys(name for text in texts for name in citations.unmatched(text)))
+    return {"cited_files": len(cited), **({"broken_citations": broken} if broken else {}),
+            **({"unmatched_citations": unmatched} if unmatched else {}), **code_gaps(cited, code, written, limit),
+            "rules": rules[:limit], "rules_total": len(rules),
+            "settings": setting_gaps(cited, citations, sources),
+            "unbacked": unbacked_claims(texts),
+            "numbers": doubtful[:NUMBERS_LIMIT], "numbers_total": len(doubtful),
             "operations": operation_gaps(cited, operations, written)}
+
+
+def setting_gaps(cited, citations, sources):
+    """Settings that look adjustable and are not: a whole ignored file, or a key the code reads under another name."""
+    scope = SimpleNamespace(kind=["unread_setting"], limit=10 ** 6, max_files=10 ** 6)
+    result = {"coverage": {"skipped": {}}}
+    try:
+        collect_risks(citations.root, scope, result, lambda *_: map(Path, citations.files()),
+                      lambda _, path, coverage: sources.read(path.as_posix()),
+                      lambda path, number, line: {"path": path.as_posix(), "line": number, "text": line.strip()})
+    except ValueError:
+        return []  # no code that could read a setting
+    rows, misread = [], set()
+    for row in result["risks"]:
+        path, lines = row["path"], cited.get(row["path"], ())
+        if not row["key"]:
+            rows.append({"path": path, "line": 1, "detail": row["detail"],
+                         # A note that quotes an ignored file states values the service does not use.
+                         **({"notes_cite_it": True} if lines else {})})
+        elif " instead" in row["detail"] and path not in misread \
+                and all(abs(row["line"] - line) > NEAR for line in lines):
+            misread.add(path)  # one row is enough to open the block
+            rows.append({"path": path, "line": row["line"], "text": row["text"], "detail": row["detail"]})
+    return rows[:SETTINGS_LIMIT]
+
+
+def explained(path, reasons):
+    return any(path == key or key == "*" or (key.endswith("/") and path.startswith(key)) for key in reasons)
+
+
+def open_rows(gaps, reasons):
+    """The rows an author has to read or explain before delivery, and how many an explanation covers.
+
+    ``reasons`` maps a source path, a folder ending in ``/`` or ``*`` to why its rows stay out of the notes.
+    """
+    left, count = [], 0
+    for kind in BLOCKING:
+        for row in gaps[kind]:
+            if explained(row["path"], reasons):
+                count += 1
+            else:
+                left.append({"kind": kind, **row})
+    return left, count
 
 
 def code_gaps(cited, code, written, limit):
@@ -158,7 +268,7 @@ def code_gaps(cited, code, written, limit):
         for stem in wanted & stems.keys():
             if len(stems[stem]) <= SHARED_STEM:
                 for target in stems[stem]:
-                    if target not in cited:
+                    if target not in cited and not DISPLAY.search(stem):
                         users[target].append(name)
     unread, skimmed = [], []
     for name, used_by in users.items():

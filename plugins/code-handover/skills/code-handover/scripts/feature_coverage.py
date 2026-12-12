@@ -5,7 +5,7 @@ from fnmatch import fnmatchcase
 from html.parser import HTMLParser
 import re
 
-from citations import CITATION
+from citations import CITATION, COMMON_STEMS
 from decorator_routes import registrations
 from evidence_changes import SourceBlocks, capture_claims
 from java_evidence import PAGE_SUFFIXES
@@ -373,13 +373,19 @@ def screen_named(path, text):
     return path in text or re.search(rf"(?<![\w/-]){re.escape(stem)}(?![\w-])", text) is not None
 
 
+def short_path(path):
+    """How a note cites the file: its name, with the folder when the name alone says nothing."""
+    parts = path.split("/")
+    return "/".join(parts[-2:] if parts[-1].split(".")[0].lower() in COMMON_STEMS or parts[-1].startswith("[") else parts[-1:])
+
+
 def draft_gaps(features, note_text):
     """Registrations the draft does not name, grouped so that hundreds of them can be read at a glance.
 
     Candidates only. A screen counts as named when its file or name appears, whatever is said about it.
     """
     routes = NoteRoutes(note_text)
-    entries, links, screens = {}, {}, Counter()
+    entries, links, screens, described = {}, {}, Counter(), Counter()
     for feature in features:
         if feature["kind"] == "action":
             if not screen_named(feature["path"], note_text):
@@ -390,9 +396,13 @@ def draft_gaps(features, note_text):
             continue
         if feature["kind"] == "navigation":
             links.setdefault(target, feature["path"])
+        elif re.search(rf"(?<![\w.-]){re.escape(short_path(feature['path']))}(?![\w-])", note_text):
+            described[feature["path"]] += 1  # the author was in this file; the reader needs no list of its URLs
         else:
             entries.setdefault(feature["path"], []).append(feature["entry"])
     report = {"registrations": entries, "links": links, "screens_with_actions": dict(screens.most_common())}
+    if described:
+        report["unnamed_in_cited_files"] = dict(described.most_common())
     report["total"] = {"registrations": sum(map(len, entries.values())), "links": len(links),
                        "screens_with_actions": len(screens)}
     for key in ("registrations", "links", "screens_with_actions"):

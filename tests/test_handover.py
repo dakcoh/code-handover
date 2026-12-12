@@ -115,7 +115,7 @@ class SaveTests(WorkspaceTestCase):
                 with self.assertRaises(ValueError):
                     self.write()
                 self.assertFalse(self.out.exists())
-        self.docs["b.md"]["body"] = "Source `src/source.js:2`."
+        self.docs["b.md"]["body"] = "Source `elsewhere/other.js:2`."
         self.assertIn("b.md", self.write()["written"])
 
     def test_structured_sections_render_in_template_order(self):

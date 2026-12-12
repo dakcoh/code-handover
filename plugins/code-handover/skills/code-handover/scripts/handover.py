@@ -13,11 +13,12 @@ from typing import NamedTuple, Optional
 from probe import add_source_scope_flags
 from citations import Citations, require_citations
 from document_render import dense_lines, draft_sections, plan_example, render_document
-from evidence_changes import PREFIX, SourceBlocks, capture_claims, check_note, record_root
+from evidence_changes import (PREFIX, SourceBlocks, add_cited, capture_claims, check_note, cleared_warnings,
+                              record_root, reviewed_claims, valid_record)
 from feature_coverage import collect_features, draft_gaps, undocumented_routes, verify_features
 from jsonout import dump_json
 from markdown_links import NOTE, file_links, note_path, validate_delivery, verified_links
-from reading_gaps import reading_gaps
+from reading_gaps import BLOCKING, RULE_FILES, explained, open_rows, reading_gaps, reading_list
 from note_state import MARKER, digest, recovery_records, save_record, snapshot
 
 
@@ -61,7 +62,7 @@ def read_draft(folder):
             raise ValueError(f"Invalid note name: {name}")
         text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         kind = expected_template(name)
-        documents[name] = {"template": kind, "sections": draft_sections(kind, text, name)}
+        documents[name] = {"template": kind, "sections": draft_sections(kind, text, name), "draft": text}
     if not documents:
         raise ValueError(f"No Markdown notes in the draft folder: {folder}")
     claims = folder / "claims.json"
@@ -81,15 +82,62 @@ def planned_documents(args):
     return json.loads(args.plan.read_text(encoding="utf-8-sig"))["documents"] if args.plan else {}
 
 
-def save_draft(output, source, folder, replace):
+GAP_REASONS = "gaps.json"
+SHORTEST_REASON = 10
+
+
+def gap_reasons(folder):
+    """Why rows of `gaps` stay out of the notes, as the author wrote it down."""
+    path = folder / GAP_REASONS
+    if not path.is_file():
+        return {}
+    reasons = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(reasons, dict):
+        raise ValueError(f"{GAP_REASONS} maps a source path, a folder ending in / or * to a reason")
+    short = sorted(key for key, reason in reasons.items()
+                   if not isinstance(reason, str) or len(reason.strip()) < SHORTEST_REASON)
+    if short:
+        raise ValueError(f"{GAP_REASONS}: say in a sentence why these are left out: {', '.join(short)}")
+    return reasons
+
+
+def settle_gaps(output, source, folder):
+    """Refuse a complete delivery while rows of `gaps` are neither cited nor explained. Returns the explained count."""
+    reasons = gap_reasons(folder)
+    try:
+        gaps = find_gaps(source, argparse.Namespace(action="save", draft=folder, plan=None, output=output), RULE_FILES)
+    except ValueError:
+        return 0  # notes without citations have nothing to compare
+    left, count = open_rows(gaps, reasons)
+    broken = gaps.get("broken_citations", [])
+    if left:
+        raise SaveError(written=[], open_gaps=left, **({"broken_citations": broken} if broken else {}), error=(
+            f"{len(left)} rows are not settled. For settings, unread and rules, read the place: write what it decides and "
+            "cite it. For unbacked, read the code the sentence is about, correct it and cite that code, link the note "
+            "that does, or delete it. Give the reason a place does not matter in "
+            f"{GAP_REASONS} in the draft folder, as "
+            '{"src/Price.java": "why the reader does not need it"}. A folder ending in / covers what is below it, and '
+            "* covers everything when the user asked for part of the project."))
+    return count
+
+
+def save_draft(output, source, folder, replace, reviewed=()):
     draft = folder.resolve()
     if draft.is_relative_to(output):
         raise ValueError("Keep the draft folder outside the output folder")
     documents = read_draft(draft)
+    unknown = set(reviewed) - documents.keys()
+    # A first delivery has to be read through. Refreshing a saved one only reports the list, as `save` always does.
+    covered = 0 if (output / "index.md").is_file() else settle_gaps(output, source, draft)
+    if unknown:
+        raise ValueError(f"--reviewed must name a note in the draft: {', '.join(sorted(unknown))}")
     for name, doc in documents.items():
         # An untouched generated note may be refreshed; a hand-edited one still needs --replace.
         doc["previous"] = snapshot(note_path(output, name))[0]["revision"]
-    return save(output, source, {"documents": documents}, replace)
+        doc["track_citations"] = True
+        doc["reviewed"] = name in reviewed
+    result = save(output, source, {"documents": documents}, replace)
+    return {**result, "explained_gaps": covered} if covered else result
 
 
 def publish_new(staged, target):
@@ -118,6 +166,16 @@ class NotePlan(NamedTuple):
     conflict: Optional[dict]
     payload: Optional[tuple]
     problems: tuple = ()
+    tracked: int = 0
+    cleared: tuple = ()
+
+
+def earlier_evidence(path, state, prior, source):
+    """The record a refreshed note inherits fingerprints from. A hand-edited note has one under its old checksum."""
+    if prior is None and state["state"] == "edited":
+        kept = [item for item in recovery_records(path).values() if item]
+        prior = kept[0] if len(kept) == 1 else None
+    return prior if valid_record(prior) and record_root(prior, path) == source else None
 
 
 def plan_note(output, source, name, doc, replace, sources, citations):
@@ -130,7 +188,8 @@ def plan_note(output, source, name, doc, replace, sources, citations):
     body = render_document(doc, old_body if state["state"] == "generated" else None).replace("\r\n", "\n")
     problems = []
     if body != old_body:
-        body, problems = citations.readable(body, old_body)
+        # The draft may itself be a published note, whose file list says what its short names mean.
+        body, problems = citations.readable(body, f"{doc.get('draft', '')}\n\n{old_body}")
     if "template" in doc and name != "index.md":
         index = output / "index.md"
         if index not in file_links(body, path, output, source, portable=True):
@@ -145,13 +204,23 @@ def plan_note(output, source, name, doc, replace, sources, citations):
         evidence = capture_claims(doc["claims"], sources, path)
     elif prior is not None and state["state"] == "generated":
         if body != old_body or record_root(prior, path) != source:
-            raise ValueError(f"Supply reviewed claims when updating tracked note: {name}")
-        evidence = prior
+            if not doc.get("track_citations") or reviewed_claims(prior):
+                raise ValueError(f"Supply reviewed claims when updating tracked note: {name}")
+            evidence = None
+        else:
+            evidence = prior
     else:
         evidence = None
+    cleared = ()
+    if doc.get("track_citations"):
+        before = None if doc.get("reviewed") else earlier_evidence(path, state, prior, source)
+        kept = {**evidence, "claims": reviewed_claims(evidence)} if evidence else None
+        known = [span["path"] for spans in before["claims"].values() for span in spans] if before else []
+        evidence = add_cited(kept, citations.statements(body, known), sources, path, before)
+        cleared = tuple(cleared_warnings(before, evidence, sources)) if before else ()
     same_document = state["state"] == "generated" and not state.get("legacy") and body == old_body
     if same_document and evidence == prior:
-        return NotePlan(path, state, old_body, body, None, None)
+        return NotePlan(path, state, old_body, body, None, None, tracked=len(evidence["claims"]) if evidence else 0)
     if state["revision"] != doc.get("previous") or (
             state["state"] in {"manual", "edited"} and name not in replace):
         return NotePlan(path, state, old_body, body, state, None)
@@ -160,7 +229,8 @@ def plan_note(output, source, name, doc, replace, sources, citations):
     if state["state"] == "generated" and not state.get("legacy"):
         records[digest(old_body.encode())] = prior
     records[digest(data)] = evidence
-    return NotePlan(path, state, old_body, body, None, (None if same_document else data, records), problems)
+    return NotePlan(path, state, old_body, body, None, (None if same_document else data, records), problems,
+                    len(evidence["claims"]) if evidence else 0, cleared)
 
 
 def require_index_links(output, source, bodies, old_index):
@@ -222,11 +292,14 @@ def save_locked(output, source, docs, replace):
     originals, bodies, payloads, conflicts = {}, {}, {}, {}
     sources = SourceBlocks(source)
     citations = Citations(source, output, sources)
-    problems = {}
+    problems, tracked, cleared = {}, {}, {}
     old_index = ""
     for name, doc in docs.items():
         plan = plan_note(output, source, name, doc, replace, sources, citations)
         originals[plan.path] = plan.state
+        tracked[name] = plan.tracked
+        if plan.cleared:
+            cleared[name] = list(plan.cleared)
         if name == "index.md":
             old_index = plan.old_body
         if plan.body is not None:
@@ -252,7 +325,7 @@ def save_locked(output, source, docs, replace):
             path.relative_to(output).as_posix() for path in ordered if path.relative_to(output).as_posix() not in written
         ]) from error
     return {"written": written, "unchanged": [name for name in docs if name not in written],
-            "coverage": sources.coverage}
+            "tracked": tracked, **({"cleared_warnings": cleared} if cleared else {}), "coverage": sources.coverage}
 
 
 def check(output, source, notes, discover=None):
@@ -386,8 +459,15 @@ def destination_paths(source, parent=None, *, now=None):
 
 def note_texts(args):
     """Everything the reader would see: the plan's notes over the notes already in the output folder."""
-    plan = planned_documents(args)
-    texts = [render_document(doc) for doc in plan.values()]
+    if args.action == "gaps" and args.draft is not None:
+        # An unfinished draft is worth checking too, so its headings do not matter yet.
+        folder = args.draft.resolve()
+        plan = {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8-sig")
+                for path in sorted(folder.rglob("*.md"))}
+        texts = list(plan.values())
+    else:
+        plan = planned_documents(args)
+        texts = [render_document(doc) for doc in plan.values()]
     if args.output is not None:
         output = args.output.absolute()
         note_path(output, "index.md")
@@ -404,10 +484,29 @@ def find_gaps(source, args, limit):
     """What the notes leave unread, so it can be read before they are delivered."""
     sources = SourceBlocks(source)
     output = args.output.resolve() if args.output is not None else source / ".code-handover"
-    result = reading_gaps(note_texts(args), Citations(source, output, sources), sources, limit)
+    citations = Citations(source, output, sources)
+    if args.action == "gaps" and args.draft is None and args.plan is None and args.output is None:
+        return {**reading_list(citations, sources, limit),
+                "next": "Read these while collecting evidence. Run `gaps` again with --draft once there are notes."}
+    result = reading_gaps(note_texts(args), citations, sources, limit)
+    if getattr(args, "draft", None) is not None and args.action == "gaps":
+        reasons = gap_reasons(args.draft)
+        for kind in BLOCKING:
+            kept = [row for row in result[kind] if not explained(row["path"], reasons)]
+            if f"{kind}_total" in result:
+                result[f"{kind}_total"] -= len(result[kind]) - len(kept)
+            result[kind] = kept
     result["next"] = ("Open each row that sits on a flow in the notes, then add what it decides or name it under coverage. "
-                      "These are candidates: a row can be irrelevant.")
+                      "These are candidates: a row can be irrelevant. The first `save --draft` waits until each row of unread, "
+                      "rules, settings and unbacked is cited or has a reason in gaps.json in the draft folder.")
     return result
+
+
+def gap_counts(gaps):
+    """The rows were worked through before saving, so a save repeats only how many are left."""
+    kinds = ("unread", "rules", "settings", "unbacked", "numbers", "broken_citations", "unmatched_citations")
+    counts = {kind: gaps.get(f"{kind}_total", len(gaps[kind])) for kind in kinds if gaps.get(kind)}
+    return {**counts, "next": "Run `gaps` to list them."} if counts else {}
 
 
 def saved_gaps(source, args):
@@ -468,13 +567,15 @@ def review_features(source, args):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
     locate = actions.add_parser("destination", help="Suggest a dated handover directory")
     locate.add_argument("--root", required=True, type=Path)
-    locate.add_argument("--parent", type=Path, help="Parent directory or existing project handover folder")
+    locate.add_argument("--parent", type=Path, help="Parent directory or existing project handover folder; "
+                                                          "a relative one is below --root")
     # Older callers used --snapshot to request what is now the default.
     locate.add_argument("--snapshot", action="store_true", help=argparse.SUPPRESS)
     actions.add_parser("example", help="Print the save plan format: every template, its sections and the evidence fields")
@@ -487,6 +588,8 @@ def main():
     drafted.add_argument("--draft", type=Path, help="Folder of Markdown notes, with optional claims.json")
     drafted.add_argument("--plan", type=Path, help="UTF-8 JSON file (default: stdin)")
     write.add_argument("--replace", action="append", default=[])
+    write.add_argument("--reviewed", action="append", default=[], metavar="NOTE",
+                       help="With --draft: every cited line of this note was read again, so track them as they are now")
     check_cmd = actions.add_parser("check", help="Find tracked claims requiring review")
     check_cmd.add_argument("--root", required=True, type=Path)
     check_cmd.add_argument("--discover", nargs="+", metavar="PATH",
@@ -503,7 +606,7 @@ def main():
     gap_notes = gaps_cmd.add_mutually_exclusive_group()
     gap_notes.add_argument("--draft", type=Path, help="Draft folder to check before saving")
     gap_notes.add_argument("--plan", type=Path, help="The same for a JSON draft")
-    gaps_cmd.add_argument("--limit", type=int, default=10, help="Rows per list")
+    gaps_cmd.add_argument("--limit", type=int, default=RULE_FILES, help="Rows per list")
     features_cmd = actions.add_parser("features", help="Find registrations and check them against handover text")
     features_cmd.add_argument("--root", required=True, type=Path)
     features_cmd.add_argument("paths", nargs="+")
@@ -527,6 +630,8 @@ def main():
         pass
     elif args.output is None:
         parser.error("--output is required for inspect, save, validate and check")
+    if args.action == "save" and args.reviewed and args.draft is None:
+        parser.error("--reviewed requires --draft")
     try:
         if hasattr(args, "root") and not args.root.is_dir():
             raise ValueError("Expected an existing source root")
@@ -555,14 +660,14 @@ def main():
                 if args.strict:
                     result["strict_failures"] = strict_failures(result)
             elif args.draft is not None:
-                result = save_draft(output, args.root.resolve(), args.draft, args.replace)
+                result = save_draft(output, args.root.resolve(), args.draft, args.replace, args.reviewed)
             else:
                 data = args.plan.read_bytes() if args.plan else sys.stdin.buffer.read()
                 result = save(output, args.root.resolve(), json.loads(data.decode("utf-8-sig")), args.replace)
             if args.action == "save" and any(name != "index.md" for name in result["written"]):
                 gaps = saved_gaps(args.root.resolve(), args)
                 if gaps is not None:
-                    result["gaps"] = gaps
+                    result["gaps"] = gap_counts(gaps)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = error.report if isinstance(error, SaveError) else {"error": str(error)}
         status = 1

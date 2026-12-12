@@ -71,7 +71,27 @@ class CitationTests(WorkspaceTestCase):
         self.assertEqual(self.refused("`pages/index.vue:1`"),
                          "index.md: pages/index.vue fits 2 files; write one of shop/pages/index.vue, web/pages/index.vue")
         self.assertFalse(self.out.exists())
-        self.assertTrue(self.published("`web/.../index.vue:1`").startswith("`pages/index.vue:1`"))
+        self.assertTrue(self.published("`web/.../index.vue:1`").startswith("`web/pages/index.vue:1`"))
+
+    def test_a_file_every_module_has_is_named_with_its_module(self):
+        paths = [f"{module}/src/main/resources/application.yml" for module in ("api", "batch")]
+        make_files(self.root, paths, b"one\ntwo\n")
+        text = self.published(f"`{paths[0]}:1`, `{paths[1]}:2`")
+        self.assertTrue(text.startswith("`api/…/application.yml:1`, `batch/…/application.yml:2`"), text)
+        self.assertEqual(listed_files(text), paths)
+        self.assertEqual(self.published(text), text)
+
+    def test_a_wrong_folder_is_refused_and_an_unknown_file_is_reported(self):
+        self.assertEqual(self.refused("`service/src/OrderService.java:1`"),
+                         f"index.md: service/src/OrderService.java is not in the source; the file of that name is {ORDER}")
+        found = Citations(self.root, self.out, SourceBlocks(self.root)).unmatched(
+            "`other/Elsewhere.java:3` `OrderService.java:1` `localhost:8080`")
+        self.assertEqual(found, ["other/Elsewhere.java"])
+
+    def test_files_without_an_extension_are_citations(self):
+        make_files(self.root, ["docker/Dockerfile"], b"FROM a\nRUN b\n")
+        self.assertIn("past the end", self.refused("`docker/Dockerfile:9`"))
+        self.assertEqual(self.published("`docker/Dockerfile:2`"), "`Dockerfile:2`" + listing("docker/Dockerfile"))
 
     def test_a_line_past_the_end_is_refused(self):
         self.assertEqual(self.refused(f"`{ORDER}:2,90-95`"),

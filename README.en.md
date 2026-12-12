@@ -87,7 +87,7 @@ The fixed headings are Korean; the text follows the language you ask in.
 Each statement remembers the code lines behind it. When those lines change, the statement is listed for another look. Add it to GitHub Actions to check every pull request.
 
 ```yaml
-- uses: dakcoh/code-handover@v0.3.1
+- uses: dakcoh/code-handover@v0.4.0
   with:
     docs: docs/shop_code-handover/shop_20261210090000
 ```
@@ -107,21 +107,32 @@ python handover.py --output <docs folder> check --root <source folder> --strict
 | Wrong docs or source folder | Fails; it never passes without checking anything |
 | The line only moved | Passes with a notice |
 | Someone edited the document by hand | The recorded evidence is still checked |
+| A line no document cites changed | Not reported |
 | A new route no document mentions | Listed when you add `--discover <source folder>` |
 
 </details>
 
 ## Does it help?
 
-One real service, the same model, one run each. Read it as a trend.
+**Trying 0.4.0.** We wrote a handover for a public project, [Spring PetClinic Microservices](https://github.com/spring-petclinic/spring-petclinic-microservices), as of October 2026, then compared it with the code two months later.
 
-| | 0.3.0 | Before 0.3.0 | No skill |
+| What we checked | Result |
+|---|---|
+| Writing the document | 12 notes in 5 min 29 s |
+| Statements the code contradicts | 2 of about 230 |
+| Statements listed for another look after the code changed | 12 |
+
+One of them said that editing a pet ignores the number in the URL; that bug had indeed been fixed. It missed one statement whose changed line the document did not cite.
+
+**With and without the skill.** Up to 0.3.0 we compared one real service, the same model, one run each. Read it as a trend.
+
+| | Before 0.3.0 | 0.3.0 | No skill |
 |---|:---:|:---:|:---:|
-| Questions answerable from the document (out of 40) | 25.5 | **27.0** | 24.0 |
-| Accurate sentences in a random sample of 30 | 26 | 28 | **30** |
-| Time to write | 15.6 min | 13.7 min | **8.4 min** |
+| Questions answerable from the document (out of 40) | **27.0** | 25.5 | 24.0 |
+| Accurate sentences in a random sample of 30 | 28 | 26 | **30** |
+| Time to write | 13.7 min | 15.6 min | **8.4 min** |
 
-**We cannot say the skill writes a better first draft.** It pays off after the code changes: over 155 edits to cited lines, it found every statement that had gone wrong and raised no false alarms. Scores by area and the limits of this comparison are in the [results](benchmarks/results.md) (Korean).
+**We cannot say the skill writes a better first draft.** It pays off after the code changes: over 155 edits to cited lines, it found every statement that had gone wrong and raised no false alarms. Scores by area, later versions and the limits are in the [results](benchmarks/results.md) (Korean).
 
 ## What it supports
 
@@ -140,4 +151,4 @@ It **only reads** your code and writes documents to the folder you choose. The t
 
 ---
 
-Version **0.3.1** · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
+Version **0.4.0** · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)

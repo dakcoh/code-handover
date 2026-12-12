@@ -14,6 +14,7 @@ NARRATIVE = {"overview", "role", "outcome", "workflow", "boundaries", "data_flow
              "structure", "responsibilities", "first_checks", "recovery"}
 FILE_TOKEN = re.compile(r"(?:[\w.-]+/)*[\w-]+\.[\w.-]+(?::\d+(?:[-–]\d+)?)?")
 SECTION = re.compile(r"^## ([^\n]+)\n+\$(\w+)", re.M)
+RETURN_LINK = re.compile(r"^\s*(?:[←<-]+\s*)?\[[^\]\n]+\]\((?:\.\./)*index\.md\)\s*$", re.M)
 LONG_LINE = 350
 MANY_CITATIONS = 3
 LISTED_LINES = 10
@@ -52,7 +53,8 @@ def draft_sections(kind, text, name):
                          f"the draft has: {' / '.join(headings) or 'none'}")
     ends = [mark.start() for mark in marks[1:]] + [len(body)]
     sections = {wanted[mark[1]]: body[mark.end():end].strip() for mark, end in zip(marks, ends)}
-    lead = body[:marks[0].start()].strip()
+    # `save` adds the way back to the index at the end; a draft may have it at the top.
+    lead = RETURN_LINK.sub("", body[:marks[0].start()]).strip()
     if lead:
         first = wanted[headings[0]]
         sections[first] = f"{lead}\n\n{sections[first]}"
@@ -78,8 +80,8 @@ def plan_example():
         "paragraph or table row. Cite only the line that decides the answer.",
         "Cite source as `File.ext:line`. If several files share the name, add folders until it is unique. `save` lists "
         "the full paths at the end of the note.",
-        "claims.json is optional. Track the lines that decide a behavior, not every citation. text holds one or more "
-        "complete source lines without a final newline.",
+        "`save --draft` tracks every cited line. claims.json is optional, for deciding lines that the text does not "
+        "cite or a wider block. text holds one or more complete source lines without a final newline.",
         "Link every note from index.md.",
         "documents below is the same thing as one JSON file for `save --plan`. To update a note that way, add "
         "\"previous\": the revision that `inspect` reports."], "documents": documents}

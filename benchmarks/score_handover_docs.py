@@ -37,7 +37,8 @@ def check_citations(notes, root):
         listed = listed_files(text)
         for match in CITATION.finditer(text):
             path = match[1]
-            named = [full for full in listed if ends_with(full, path)]
+            head, _, tail = path.rpartition("/…/")
+            named = [full for full in listed if ends_with(full, tail) and full.startswith(head)]
             if len(named) == 1:
                 path = named[0]
             target = (root / path)

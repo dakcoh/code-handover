@@ -7,6 +7,7 @@ and objects put each item on its own line, so the result is still valid JSON tha
 import json
 
 INLINE_LIMIT = 100
+ROW_LIMIT = 600
 LISTED_FILE_LIMIT = 20
 
 
@@ -19,7 +20,9 @@ def render(value):
     if len(text) <= INLINE_LIMIT or not isinstance(value, (list, dict)):
         return text
     if isinstance(value, list):
-        return "[\n" + ",\n".join(render(item) for item in value) + "\n]"
+        rows = (compact(item) if isinstance(item, dict) and len(compact(item)) <= ROW_LIMIT else render(item)
+                for item in value)
+        return "[\n" + ",\n".join(rows) + "\n]"
     return "{\n" + ",\n".join(f"{json.dumps(key, ensure_ascii=False)}:{render(item)}"
                               for key, item in value.items()) + "\n}"
 

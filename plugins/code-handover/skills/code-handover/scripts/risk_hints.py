@@ -5,6 +5,7 @@ text with string contents blanked, so a brace or keyword inside a string literal
 """
 
 from bisect import bisect_right
+from pathlib import Path, PurePosixPath
 import re
 
 from path_roles import is_test_path
@@ -18,6 +19,9 @@ CONFIG_SUFFIXES = {".yml", ".yaml", ".properties"}
 CONFIG_PREFIX = re.compile(r"^(application|bootstrap)[\w.\-]*\.(ya?ml|properties)$", re.I)
 FRAMEWORK_ROOTS = {"spring", "server", "logging", "management", "springdoc", "resilience4j", "mybatis",
                    "flyway", "liquibase", "quarkus", "micronaut", "debug", "info"}
+VALUE_KEY = re.compile(r"\$\{([\w.\-]+\.[\w.\-]+)[:}]")
+BUILD_FILES = {"build.gradle", "build.gradle.kts", "pom.xml"}
+IMPORTS_CONFIG = re.compile(r"(?i)spring[._]config[._](?:import|location|additional|name)|^\s*import:", re.M)
 GENERIC_LEAVES = {"enabled", "enable", "url", "uri", "port", "host", "name", "path", "timeout", "size", "username",
                   "password", "key", "value", "type", "mode", "interval", "limit", "max", "min", "count", "id"}
 
@@ -238,7 +242,39 @@ def normalize(text):
     return re.sub(r"[-_.]", "", text).casefold()
 
 
-def unread_settings(configs, corpus, placeholder_text):
+def bound_settings(code):
+    """The full keys Spring code names in ``${...}``, by their spelling-independent form."""
+    return {normalize_key(key): key for key in VALUE_KEY.findall(code)}
+
+
+def normalize_key(key):
+    return ".".join(normalize(part) for part in re.sub(r"\[\d*\]", "", key).split("."))
+
+
+def misplaced(key, keys):
+    """The key the code reads when the same setting is written under a prefix that nothing reads by name."""
+    name = normalize_key(key)
+    if name in keys:
+        return None
+    tail = name.split(".")[-2:]
+    return next((full for other, full in sorted(keys.items())
+                 if other.count(".") >= len(tail) and other.split(".")[-2:] == tail), None)
+
+
+def shadowed_configs(configs):
+    """Config files that a module depending on them hides by having one of the same name.
+
+    Spring Boot reads one ``classpath:/application.yml``, and a runnable module's own file comes first.
+    """
+    by_name = {}
+    for path, _ in configs:
+        match = re.fullmatch(r"(?:(.*)/)?src/main/resources/([^/]+)", path.as_posix())
+        if match:
+            by_name.setdefault(match[2], []).append((match[1] or ".", path))
+    return {name: found for name, found in by_name.items() if len(found) > 1}
+
+
+def unread_settings(configs, corpus, placeholder_text, bound):
     seen = {}
     for path, lines in configs:
         pairs = property_keys(lines) if path.suffix.lower() == ".properties" else yaml_keys(lines)
@@ -246,6 +282,11 @@ def unread_settings(configs, corpus, placeholder_text):
             if key.split(".")[0].split("[")[0].casefold() in FRAMEWORK_ROOTS:
                 continue
             segments = [part for part in re.split(r"[.\[\]]+", key) if part]
+            other = misplaced(key, bound)
+            if other and "${" + key not in placeholder_text:
+                seen.setdefault(key, {"path": path, "line": number, "value": value[:60], "files": set(),
+                                      "detail": f"code reads {other} instead; check whether anything reads this key"})["files"].add(path.as_posix())
+                continue
             leaf, parent = normalize(segments[-1]), normalize(segments[-2]) if len(segments) > 1 else ""
             if leaf in corpus and (leaf not in GENERIC_LEAVES or not parent or parent in corpus):
                 continue
@@ -253,6 +294,21 @@ def unread_settings(configs, corpus, placeholder_text):
                 continue
             seen.setdefault(key, {"path": path, "line": number, "value": value[:60], "files": set()})["files"].add(path.as_posix())
     return seen
+
+
+def depends_on(root, module, library, read_text, coverage):
+    """Whether a module's build file names the library module. Both are folders below the source root."""
+    name = PurePosixPath(library).name
+    for build in sorted(BUILD_FILES):
+        path = PurePosixPath(module) / build
+        if not (root / path).is_file():
+            continue
+        lines = read_text(root, Path(path), coverage) or []
+        pattern = rf"project\(\s*(?:path\s*[:=]\s*)?['\"]:(?:[\w.\-]+:)*{re.escape(name)}['\"]" \
+            rf"|<artifactId>\s*{re.escape(name)}\s*</artifactId>"
+        if any(re.search(pattern, line) for line in lines):
+            return True
+    return False
 
 
 def collect_risks(root, args, result, source_files, read_text, evidence):
@@ -268,7 +324,7 @@ def collect_risks(root, args, result, source_files, read_text, evidence):
             listed[kind] += 1
             rows.append({"kind": kind, **evidence(path, number, lines[number - 1] if number <= len(lines) else ""), **extra})
 
-    configs, code_text, placeholder_parts = [], [], []
+    configs, code_text, spring_text, placeholder_parts = [], [], [], []
     code_files = 0
     for index, path in enumerate(source_files(root, args)):
         if index == args.max_files:
@@ -293,6 +349,8 @@ def collect_risks(root, args, result, source_files, read_text, evidence):
         code_files += 1
         if "unread_setting" in wanted:
             code_text.append("\n".join(lines))
+            if suffix in {".java", ".kt", ".groovy"}:
+                spring_text.append(code_text[-1])
         try:
             if "swallowed_exception" in wanted:
                 found_rows = swallowed_in_python(lines) if suffix == ".py" else swallowed_in_braces(path, lines) \
@@ -319,15 +377,30 @@ def collect_risks(root, args, result, source_files, read_text, evidence):
     if "unread_setting" in wanted:
         if not code_files:
             raise ValueError("unread_setting needs the code that would read the settings among the selected paths.")
-        corpus = normalize("\n".join(code_text))
+        corpus, bound = normalize("\n".join(code_text)), bound_settings("\n".join(spring_text))
         placeholder_text = "\n".join(placeholder_parts)
-        for key, info in unread_settings(configs, corpus, placeholder_text).items():
+        for key, info in unread_settings(configs, corpus, placeholder_text, bound).items():
             found["unread_setting"] += 1
             if listed["unread_setting"] < args.limit:
                 listed["unread_setting"] += 1
                 rows.append({"kind": "unread_setting", "path": info["path"].as_posix(), "line": info["line"],
                              "text": f"{key}: {info['value']}", "line_truncated": False, "key": key,
-                             "detail": "no code in the selected paths mentions this key"})
+                             "detail": info.get("detail", "no code in the selected paths mentions this key")})
+        if not IMPORTS_CONFIG.search(placeholder_text):
+            for name, files in shadowed_configs(configs).items():
+                for module, path in files:
+                    users = sorted(other for other, _ in files if other != module
+                                   and depends_on(root, other, module, read_text, coverage))
+                    if not users:
+                        continue
+                    found["unread_setting"] += 1
+                    # One row stands for every key in the file, so it comes first and no limit cuts it off.
+                    listed["unread_setting"] += 1
+                    rows.insert(0, {"kind": "unread_setting", "path": path.as_posix(), "line": 1,
+                                 "text": f"{name} (the whole file is ignored)",
+                                 "line_truncated": False, "key": "",
+                                 "detail": f"whole file: {', '.join(users)} depend on this module and have their own "
+                                           f"{name}, which Spring Boot reads instead"})
     result["summary"] = {kind: {"found": found[kind], "listed": listed[kind]} for kind in wanted}
     result["code_files_scanned"] = code_files
     result["note"] = ("Candidates only: read each one. A logged-only catch can be deliberate, a setting can be read by a "

@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE.parent / "plugins/code-handover/skills/code-handover
 
 from handover import check  # noqa: E402
 
-IGNORED = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".gradle", "build", "target")
+IGNORED = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".gradle", "build")
 
 
 def cited_spans(docs):
